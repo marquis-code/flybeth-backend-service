@@ -73,3 +73,6 @@ seed*.js
 seed*.ts
 fix_*.js
 
+
+# Local upload fallback (dev only)
+uploads/
