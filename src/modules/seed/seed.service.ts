@@ -562,7 +562,7 @@ export class SeedService implements OnModuleInit {
   }
 
   private async seedSocialManager() {
-    const email = 'social@flybeth.com';
+    const email = 'media.flybeth@gmail.com';
     const existing = await this.userModel.findOne({ email }).exec();
     const role = await this.roleModel.findOne({ name: 'social_media_manager' }).exec();
     if (!role) {
@@ -584,7 +584,7 @@ export class SeedService implements OnModuleInit {
       isActive: true,
       firstLogin: false,
     });
-    this.logger.log('Seeded social media manager: social@flybeth.com');
+    this.logger.log('Seeded social media manager: media.flybeth@gmail.com');
   }
 
   private async seedAgentUser() {
