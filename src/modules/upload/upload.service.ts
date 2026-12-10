@@ -1,8 +1,14 @@
 // src/modules/upload/upload.service.ts
 import { Injectable, BadRequestException, Logger } from "@nestjs/common";
+import { InjectModel } from "@nestjs/mongoose";
+import { Model } from "mongoose";
 import { S3Client, DeleteObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import { ConfigService } from "@nestjs/config";
+import { createHash, randomBytes } from "crypto";
+import { mkdirSync, writeFileSync } from "fs";
+import { extname, join } from "path";
+import { UploadedAsset, UploadedAssetDocument } from "./uploaded-asset.schema";
 
 @Injectable()
 export class UploadService {
@@ -11,7 +17,11 @@ export class UploadService {
   private readonly bucketName: string;
   private readonly region: string;
 
-  constructor(private configService: ConfigService) {
+  constructor(
+    private configService: ConfigService,
+    @InjectModel(UploadedAsset.name)
+    private readonly assetModel: Model<UploadedAssetDocument>,
+  ) {
     this.region = this.configService.get<string>("AWS_REGION", "us-east-2");
     this.bucketName = this.configService.get<string>("AWS_S3_BUCKET_NAME", "flybeth");
     
@@ -57,7 +67,26 @@ export class UploadService {
       throw new BadRequestException("File size exceeds 25MB limit");
     }
 
-    return this.uploadToS3(file, folder, metadata);
+    try {
+      return await this.uploadToS3(file, folder, metadata);
+    } catch (s3Error: any) {
+      this.logger.error(`S3 upload failed: ${s3Error?.message || s3Error}`);
+    }
+
+    try {
+      return await this.uploadToCloudinary(file, folder);
+    } catch (cloudinaryError: any) {
+      this.logger.error(`Cloudinary upload failed: ${cloudinaryError?.message || cloudinaryError}`);
+    }
+
+    try {
+      return await this.saveToDatabase(file, folder);
+    } catch (dbError: any) {
+      this.logger.error(`Database asset store failed: ${dbError?.message || dbError}`);
+    }
+
+    // Last resort so the feature keeps working (e.g. local development).
+    return this.saveLocally(file, folder);
   }
 
   async uploadDocument(
@@ -86,7 +115,119 @@ export class UploadService {
       throw new BadRequestException("File size exceeds 25MB limit");
     }
 
-    return this.uploadToS3(file, folder, metadata);
+    try {
+      return await this.uploadToS3(file, folder, metadata);
+    } catch (s3Error: any) {
+      this.logger.error(`S3 upload failed: ${s3Error?.message || s3Error}`);
+    }
+
+    try {
+      return await this.uploadToCloudinary(file, folder);
+    } catch (cloudinaryError: any) {
+      this.logger.error(`Cloudinary upload failed: ${cloudinaryError?.message || cloudinaryError}`);
+    }
+
+    try {
+      return await this.saveToDatabase(file, folder);
+    } catch (dbError: any) {
+      this.logger.error(`Database asset store failed: ${dbError?.message || dbError}`);
+    }
+
+    // Last resort so the feature keeps working (e.g. local development).
+    return this.saveLocally(file, folder);
+  }
+
+  /**
+   * Absolute base for asset URLs. Defaults to the production API host so a
+   * missing env var can never produce localhost image links in production.
+   */
+  private publicBase(): string {
+    const configured = this.configService.get<string>("PUBLIC_BASE_URL");
+    if (configured) return String(configured).replace(/\/+$/, "");
+    const env = this.configService.get<string>("NODE_ENV", "development");
+    if (env === "production") return "https://api.flybeth.com";
+    return `http://localhost:${this.configService.get<string>("PORT") || 3000}`;
+  }
+
+  /**
+   * Signed Cloudinary upload. Uses the platform's existing Cloudinary account
+   * when the S3 bucket is unavailable (expired key, region issue, etc.).
+   */
+  private async uploadToCloudinary(
+    file: Express.Multer.File,
+    folder: string,
+  ): Promise<{ url: string; publicId: string }> {
+    const cloudName = this.configService.get<string>("CLOUDINARY_CLOUD_NAME");
+    const apiKey = this.configService.get<string>("CLOUDINARY_API_KEY");
+    const apiSecret = this.configService.get<string>("CLOUDINARY_API_SECRET");
+    if (!cloudName || !apiKey || !apiSecret) {
+      throw new Error("Cloudinary is not configured");
+    }
+
+    const timestamp = Math.floor(Date.now() / 1000);
+    const cloudFolder = `flybeth/${folder}`;
+    const signature = createHash("sha1")
+      .update(`folder=${cloudFolder}&timestamp=${timestamp}${apiSecret}`)
+      .digest("hex");
+
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(file.buffer)], { type: file.mimetype }), file.originalname || "upload");
+    form.append("api_key", apiKey);
+    form.append("timestamp", String(timestamp));
+    form.append("folder", cloudFolder);
+    form.append("signature", signature);
+
+    const response = await fetch(
+      `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+      { method: "POST", body: form },
+    );
+    const payload: any = await response.json();
+    if (!response.ok || !payload?.secure_url) {
+      throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+    }
+    return { url: payload.secure_url, publicId: payload.public_id };
+  }
+
+  /**
+   * Durable fallback: the file lives in MongoDB and is served from
+   * GET /upload/assets/:id. Survives redeploys without object storage.
+   */
+  private async saveToDatabase(
+    file: Express.Multer.File,
+    folder: string,
+  ): Promise<{ url: string; publicId: string }> {
+    const asset = await this.assetModel.create({
+      filename: file.originalname || "upload",
+      mimeType: file.mimetype,
+      size: file.size,
+      folder,
+      data: file.buffer,
+    });
+
+    const base = this.publicBase();
+    const prefix = this.configService.get<string>("API_PREFIX", "api/v1");
+    const id = String(asset._id);
+
+    return { url: `${base}/${prefix}/upload/assets/${id}`, publicId: `asset/${id}` };
+  }
+
+  /** Serves a stored asset, or null when it does not exist. */
+  async getAsset(id: string) {
+    if (!id || !/^[a-f0-9]{24}$/i.test(id)) return null;
+    return this.assetModel.findById(id).lean().exec();
+  }
+
+  /** Writes to ./uploads and serves it from /uploads (see main.ts). */
+  private saveLocally(
+    file: Express.Multer.File,
+    folder: string,
+  ): { url: string; publicId: string } {
+    const directory = join(process.cwd(), "uploads", folder);
+    mkdirSync(directory, { recursive: true });
+    const filename = `${Date.now()}-${randomBytes(4).toString("hex")}${extname(file.originalname || "").toLowerCase() || ".jpg"}`;
+    writeFileSync(join(directory, filename), file.buffer);
+
+    return { url: `${this.publicBase()}/uploads/${folder}/${filename}`, publicId: `local/${folder}/${filename}` };
   }
 
   private async uploadToS3(

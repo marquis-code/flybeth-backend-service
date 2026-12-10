@@ -1,14 +1,17 @@
 // src/modules/upload/upload.controller.ts
 import {
   Controller,
+  Get,
   Post,
   Delete,
   Param,
+  Res,
   UseInterceptors,
   UploadedFile,
   Query,
   Body,
 } from "@nestjs/common";
+import { Response } from "express";
 import { FileInterceptor } from "@nestjs/platform-express";
 import {
   ApiTags,
@@ -53,6 +56,19 @@ export class UploadController {
   ) {
     const folder = queryFolder || bodyFolder || "documents";
     return this.uploadService.uploadDocument(file, folder, { label, category });
+  }
+
+  @Get("assets/:id")
+  @ApiOperation({ summary: "Serve a stored uploaded asset" })
+  async serveAsset(@Param("id") id: string, @Res() res: Response) {
+    const asset: any = await this.uploadService.getAsset(id);
+    if (!asset) {
+      res.status(404).json({ message: "Asset not found" });
+      return;
+    }
+    res.type(asset.mimeType);
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    res.send(asset.data);
   }
 
   @Delete(":publicId")

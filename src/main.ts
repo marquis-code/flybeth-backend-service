@@ -31,6 +31,13 @@ async function bootstrap() {
   // Global prefix
   app.setGlobalPrefix(apiPrefix);
 
+  // Serve locally-stored uploads (the last-resort storage fallback in UploadService).
+  const expressInstance = app.getHttpAdapter().getInstance();
+  if (typeof expressInstance?.use === "function") {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    expressInstance.use("/uploads", require("express").static(require("path").join(process.cwd(), "uploads")));
+  }
+
   // Aggressive Route Fix: Handle requests missing the prefix
   app.use((req, res, next) => {
     const url = req.url;
