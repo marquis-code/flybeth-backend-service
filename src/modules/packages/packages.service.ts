@@ -208,6 +208,138 @@ export class PackagesService {
     return updated as unknown as PackageDocument;
   }
 
+  async remove(id: string): Promise<{ success: boolean }> {
+    const deleted = await this.packageModel.findByIdAndDelete(id).exec();
+    if (!deleted) throw new NotFoundException('Package not found');
+    return { success: true };
+  }
+
+  /**
+   * Everything needed to publish a package to social media: a public URL, a
+   * ready-to-post caption, hashtags and native share intents per platform.
+   * Instagram has no web share intent, so the caption + image are returned for
+   * the client to copy/download (and Web Share on mobile).
+   */
+  async sharePayload(id: string) {
+    const pkg: any = await this.findById(id);
+    const base = (process.env.CLIENT_URL || 'https://flybeth.com').replace(/\/+$/, '');
+    const url = `${base}/p/${pkg._id}`;
+
+    const price = Number(pkg.totalPrice ?? pkg.basePrice ?? 0);
+    const discount = Number(pkg.discountPercentage || 0);
+    const nights = pkg.duration ? `${pkg.duration} night${pkg.duration === 1 ? '' : 's'}` : '';
+
+    const title = discount > 0 ? `${pkg.name} — ${discount}% off` : pkg.name;
+    const priceLine = price > 0
+      ? `From $${price.toLocaleString('en-US', { maximumFractionDigits: 0 })} per person${discount > 0 ? ` (${discount}% off)` : ''}`
+      : '';
+
+    const hashedDestination = (pkg.destination || '')
+      .split(/[,\s]+/)
+      .filter(Boolean)
+      .map((part: string) => `#${part.replace(/[^a-zA-Z0-9]/g, '')}`)
+      .join(' ');
+
+    const hashtags = ['#Flybeth', '#Travel', '#Holiday', hashedDestination]
+      .filter(Boolean)
+      .join(' ');
+
+    const captionLines = [
+      `✈️ ${title}`,
+      pkg.destination ? `📍 ${pkg.destination}${nights ? ` · ${nights}` : ''}` : nights ? `🗓 ${nights}` : '',
+      priceLine,
+      pkg.description ? `${String(pkg.description).slice(0, 180)}${String(pkg.description).length > 180 ? '…' : ''}` : '',
+      '',
+      `Book now 👉 ${url}`,
+      '',
+      hashtags,
+    ].filter((line) => line !== '');
+
+    const caption = captionLines.join('\n');
+    const encodedUrl = encodeURIComponent(url);
+    const encodedText = encodeURIComponent(`${title} — ${priceLine}`.trim());
+    const encodedCaption = encodeURIComponent(caption);
+
+    return {
+      id: String(pkg._id),
+      url,
+      title,
+      description: pkg.description,
+      destination: pkg.destination || '',
+      duration: pkg.duration || null,
+      price,
+      discount,
+      currency: 'USD',
+      image: (pkg.images && pkg.images[0]) || `${base}/og-package.jpg`,
+      images: pkg.images || [],
+      hashtags,
+      caption,
+      platforms: {
+        facebook: `https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}`,
+        x: `https://twitter.com/intent/tweet?text=${encodedText}&url=${encodedUrl}`,
+        whatsapp: `https://wa.me/?text=${encodedCaption}`,
+        linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${encodedUrl}`,
+        telegram: `https://t.me/share/url?url=${encodedUrl}&text=${encodedText}`,
+        pinterest: `https://pinterest.com/pin/create/button/?url=${encodedUrl}&description=${encodedText}`,
+        email: `mailto:?subject=${encodedText}&body=${encodedCaption}`,
+      },
+    };
+  }
+
+  /**
+   * Server-rendered share page. Social crawlers do not run the SPA, so this is
+   * the only way a shared link gets a real title/image preview. Humans are sent
+   * on to the interactive package page.
+   */
+  async previewHtml(id: string): Promise<string> {
+    const pkg: any = await this.findById(id);
+    const base = (process.env.CLIENT_URL || 'https://flybeth.com').replace(/\/+$/, '');
+    const appUrl = `${base}/packages/${pkg._id}`;
+    const esc = (value: unknown) =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const discount = Number(pkg.discountPercentage || 0);
+    const price = Number(pkg.totalPrice ?? pkg.basePrice ?? 0);
+    const image = (pkg.images && pkg.images[0]) || `${base}/og-package.jpg`;
+    const title = `${pkg.name}${discount > 0 ? ` — ${discount}% off` : ''} | Flybeth`;
+    const description = `${pkg.destination ? `${pkg.destination} · ` : ''}${
+      pkg.duration ? `${pkg.duration} nights · ` : ''
+    }From $${price.toLocaleString('en-US', { maximumFractionDigits: 0 })} per person.`;
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${esc(title)}</title>
+<meta name="description" content="${esc(description)}" />
+<meta property="og:type" content="product" />
+<meta property="og:site_name" content="Flybeth" />
+<meta property="og:title" content="${esc(title)}" />
+<meta property="og:description" content="${esc(description)}" />
+<meta property="og:image" content="${esc(image)}" />
+<meta property="og:image:alt" content="${esc(pkg.name)}" />
+<meta property="og:url" content="${esc(appUrl)}" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="${esc(title)}" />
+<meta name="twitter:description" content="${esc(description)}" />
+<meta name="twitter:image" content="${esc(image)}" />
+<link rel="canonical" href="${esc(appUrl)}" />
+<meta http-equiv="refresh" content="0;url=${esc(appUrl)}" />
+<style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;margin:0;padding:40px;text-align:center;color:#0b1b33}a{color:#0f7b52;font-weight:700}</style>
+</head>
+<body>
+<p>Opening <strong>${esc(pkg.name)}</strong>…</p>
+<p><a href="${esc(appUrl)}">Continue to the package</a></p>
+<script>location.replace(${JSON.stringify(appUrl)});</script>
+</body>
+</html>`;
+  }
+
   async findFeatured(): Promise<PackageDocument[]> {
     return this.packageModel
       .find({ isActive: true, isFeatured: true })

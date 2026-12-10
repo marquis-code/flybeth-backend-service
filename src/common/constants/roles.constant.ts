@@ -21,6 +21,7 @@ export enum Permission {
 
   // Admin Specific
   MANAGE_COMMISSIONS = "manage_commissions",
+  MANAGE_PACKAGES = "manage_packages",
   MANAGE_CAMPAIGNS = "manage_campaigns",
   INVITE_MEMBERS = "invite_members",
   MANAGE_ROLES = "manage_roles",

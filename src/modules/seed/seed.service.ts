@@ -50,6 +50,7 @@ export class SeedService implements OnModuleInit {
     await this.seedAirlines();
     await this.seedBankAccounts();
     await this.seedAdminUser();
+    await this.seedSocialManager();
     await this.seedDepartments();
   }
 
@@ -73,9 +74,6 @@ export class SeedService implements OnModuleInit {
   }
 
   private async seedPermissions() {
-    const count = await this.permissionModel.countDocuments().exec();
-    if (count > 0) return;
-
     const permissions = [
       { name: 'View Dashboard', key: 'view_dashboard', category: 'General', description: 'Access to system overview and metrics' },
       { name: 'Manage Agents', key: 'manage_agents', category: 'Infrastructure', description: 'Create, edit and suspend agency accounts' },
@@ -91,10 +89,18 @@ export class SeedService implements OnModuleInit {
       { name: 'Manage Settings', key: 'manage_settings', category: 'General', description: 'Configure global platform parameters' },
       { name: 'Invite Members', key: 'invite_members', category: 'Security', description: 'Trigger team invitation logic' },
       { name: 'Manage Commissions', key: 'manage_commissions', category: 'Finance', description: 'Set airline pricing overrides' },
+      { name: 'Manage Packages', key: 'manage_packages', category: 'Marketing', description: 'Create, edit and share holiday packages' },
     ];
 
-    await this.permissionModel.insertMany(permissions);
-    this.logger.log(`Seeded ${permissions.length} granular permissions`);
+    // Upsert so newly added permissions reach existing databases.
+    for (const permission of permissions) {
+      await this.permissionModel.updateOne(
+        { key: permission.key },
+        { $set: permission },
+        { upsert: true },
+      );
+    }
+    this.logger.log(`Synchronized ${permissions.length} granular permissions`);
   }
 
   private async seedRoles() {
@@ -154,6 +160,12 @@ export class SeedService implements OnModuleInit {
         name: 'support_representative',
         description: 'Resolves customer and agent disputes, refunds, and support tickets.',
         permissions: ['access_admin_panel', 'view_dashboard', 'view_bookings'],
+        isDefault: true,
+      },
+      {
+        name: 'social_media_manager',
+        description: 'Creates and manages holiday packages and shares them across social media.',
+        permissions: ['access_admin_panel', 'manage_packages'],
         isDefault: true,
       },
       {
@@ -547,6 +559,32 @@ export class SeedService implements OnModuleInit {
 
     await this.bankAccountModel.insertMany(accounts);
     this.logger.log(`Seeded ${accounts.length} bank accounts`);
+  }
+
+  private async seedSocialManager() {
+    const email = 'social@flybeth.com';
+    const existing = await this.userModel.findOne({ email }).exec();
+    const role = await this.roleModel.findOne({ name: 'social_media_manager' }).exec();
+    if (!role) {
+      this.logger.warn('social_media_manager role missing — skipping social manager seed');
+      return;
+    }
+    if (existing) {
+      await this.userModel.updateOne({ _id: existing._id }, { role: role._id }).exec();
+      return;
+    }
+    await this.userModel.create({
+      email,
+      password: await hashPassword('Social@2026!'),
+      firstName: 'Social Media',
+      lastName: 'Manager',
+      phone: '',
+      role: role._id,
+      isVerified: true,
+      isActive: true,
+      firstLogin: false,
+    });
+    this.logger.log('Seeded social media manager: social@flybeth.com');
   }
 
   private async seedAgentUser() {
