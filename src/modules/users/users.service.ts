@@ -85,6 +85,12 @@ export class UsersService {
     return user;
   }
 
+  async updatePassword(id: string, hashedPassword: string): Promise<void> {
+    await this.userModel
+      .findByIdAndUpdate(id, { $set: { password: hashedPassword } })
+      .exec();
+  }
+
   async findByIdWithRefreshToken(id: string): Promise<UserDocument | null> {
     return this.userModel
       .findById(id)

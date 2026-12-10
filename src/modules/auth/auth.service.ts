@@ -27,7 +27,7 @@ import {
   ResendOtpDto,
   AcceptInvitationDto,
 } from "./dto/auth.dto";
-import { comparePassword, generateOTP } from "../../common/utils/crypto.util";
+import { comparePassword, generateOTP, hashPassword } from "../../common/utils/crypto.util";
 import { FirebaseAdminService } from "./firebase-admin.service";
 import { AccessControlService } from "../access-control/access-control.service";
 import { SocialLoginDto } from "./dto/auth.dto";
@@ -516,6 +516,28 @@ export class AuthService {
     );
 
     return tokens;
+  }
+
+  /**
+   * Authenticated password change. Verifies the current password before
+   * replacing it and clears refresh tokens so other sessions are signed out.
+   */
+  async changePassword(userId: string, currentPassword: string, newPassword: string) {
+    const user = await this.usersService.findById(userId);
+    if (!user) throw new UnauthorizedException("User not found");
+
+    const stored = (user as any).password;
+    const matches = await comparePassword(currentPassword, stored);
+    if (!matches) throw new BadRequestException("Current password is incorrect");
+    if (currentPassword === newPassword) {
+      throw new BadRequestException("New password must be different");
+    }
+
+    const hashed = await hashPassword(newPassword);
+    await this.usersService.updatePassword(userId, hashed);
+    await this.usersService.updateRefreshToken(userId, null);
+
+    return { message: "Password updated successfully" };
   }
 
   async forgotPassword(forgotPasswordDto: ForgotPasswordDto) {

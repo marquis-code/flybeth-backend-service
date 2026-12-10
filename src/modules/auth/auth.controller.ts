@@ -1,7 +1,9 @@
 // src/modules/auth/auth.controller.ts
 import {
   Controller,
+  Get,
   Post,
+  Patch,
   Body,
   UseGuards,
   HttpCode,
@@ -22,6 +24,7 @@ import {
   ResendOtpDto,
   SocialLoginDto,
   AcceptInvitationDto,
+  ChangePasswordDto,
 } from "./dto/auth.dto";
 import { Public } from "../../common/decorators/public.decorator";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
@@ -164,6 +167,13 @@ export class AuthController {
   @ApiOperation({ summary: "Reset password with token" })
   resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
     return this.authService.resetPassword(resetPasswordDto);
+  }
+
+  @Patch("change-password")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Change password for the signed-in user" })
+  changePassword(@Req() req: any, @Body() dto: ChangePasswordDto) {
+    return this.authService.changePassword(req.user.id, dto.currentPassword, dto.newPassword);
   }
 
   @Public()
