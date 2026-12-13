@@ -29,7 +29,7 @@ export const SITE_CONTENT_DEFAULTS: ContentField[] = [
   { key: "hero.title", group: "Homepage hero", label: "Headline", type: "text", value: "Book cheap flights from hundreds of airlines" },
   { key: "hero.subtitle", group: "Homepage hero", label: "Sub-headline", type: "textarea", value: "Compare live fares, then book in one secure checkout." },
   { key: "hero.searchCta", group: "Homepage hero", label: "Search button", type: "text", value: "Search" },
-  { key: "hero.backgroundImage", group: "Homepage hero", label: "Background image URL", type: "image", value: "" },
+  { key: "hero.backgroundImage", group: "Homepage hero", label: "Background image URL", type: "image", help: "Defaults to the bundled holiday hero; upload to replace", value: "/img/hero-holiday.jpg" },
 
   // Deals
   { key: "deals.heading", group: "Deals sections", label: "Featured deals heading", type: "text", value: "Today's travel deals" },
