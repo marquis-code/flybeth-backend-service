@@ -46,6 +46,24 @@ export const SITE_CONTENT_DEFAULTS: ContentField[] = [
   { key: "footer.newsletterText", group: "Footer", label: "Newsletter text", type: "textarea", value: "Occasional deal alerts and price drops. No spam, unsubscribe any time." },
   { key: "footer.copyright", group: "Footer", label: "Copyright", type: "text", value: "© 2026 FLYBETH LLC. All rights reserved." },
 
+  // Footer link columns ("Label | /path" per line)
+  { key: "footer.bookTitle", group: "Footer links", label: "Column 1 title", type: "text", value: "Book" },
+  { key: "footer.bookLinks", group: "Footer links", label: "Column 1 links", type: "textarea", help: "One per line: Label | /path (omit path for no link)", value: "Cheap Flights | /flights\nCheap Hotels | /stays\nCar Rentals | /cars\nVacation Packages | /packages\nGroup Travel | /group-travel\nSave & Earn $ | /rewards" },
+  { key: "footer.toolsTitle", group: "Footer links", label: "Column 2 title", type: "text", value: "Traveler Tools" },
+  { key: "footer.toolsLinks", group: "Footer links", label: "Column 2 links", type: "textarea", help: "One per line: Label | /path", value: "Check My Booking | /bookings\nCustomer Support | /help\nOnline Check-in | /online-check-in\nAirline Baggage Fees | /baggage-fees\nCheck Flight Status | /flight-status\nTravel Inspiration | /explore" },
+  { key: "footer.aboutTitle", group: "Footer links", label: "Column 3 title", type: "text", value: "About Flybeth" },
+  { key: "footer.aboutLinks", group: "Footer links", label: "Column 3 links", type: "textarea", help: "One per line: Label | /path", value: "About Us | /contact\nPress Room |\nCareers |\nAffiliate Program |\nClient Testimonial |\nAdvertise with Us |\nNewsletter |" },
+  { key: "footer.legalTitle", group: "Footer links", label: "Column 4 title", type: "text", value: "Legal" },
+  { key: "footer.legalLinks", group: "Footer links", label: "Column 4 links", type: "textarea", help: "One per line: Label | /path", value: "Privacy Policy | /privacy-policy\nCookie Policy |\nPrice Match Promise |\nTerms & Conditions | /terms\nTaxes & Fees |\nOur Service Fees |\nPost-Ticketing Fees |\nConsumer Health Data Notice |" },
+
+  // Legal pages
+  { key: "terms.heading", group: "Legal pages", label: "Terms page heading", type: "text", value: "Terms & conditions" },
+  { key: "terms.updated", group: "Legal pages", label: "Terms last updated", type: "text", value: "Last updated: April 2026" },
+  { key: "terms.intro", group: "Legal pages", label: "Terms · Introduction", type: "textarea", value: "Welcome to Flybeth. By accessing our website and using our services, you agree to comply with and be bound by the following terms and conditions. Please read them carefully before making any bookings. Our mission is to provide you with a seamless and transparent booking experience." },
+  { key: "terms.booking", group: "Legal pages", label: "Terms · Booking policy", type: "textarea", value: "All bookings made through Flybeth are subject to availability and the specific terms of the airline or accommodation provider. Prices are dynamic and may change until the booking is confirmed and paid in full. We act as an intermediary between you and the travel service providers." },
+  { key: "privacy.heading", group: "Legal pages", label: "Privacy page heading", type: "text", value: "Privacy Policy" },
+  { key: "privacy.intro", group: "Legal pages", label: "Privacy · Introduction", type: "textarea", value: "Your privacy matters to us. This policy explains what we collect, why we collect it and the choices you have." },
+
   // Social
   { key: "social.facebook", group: "Social links", label: "Facebook URL", type: "url", value: "https://facebook.com/flybeth" },
   { key: "social.instagram", group: "Social links", label: "Instagram URL", type: "url", value: "https://instagram.com/flybeth" },
