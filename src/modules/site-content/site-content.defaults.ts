@@ -73,7 +73,20 @@ export const SITE_CONTENT_DEFAULTS: ContentField[] = [
   { key: "privacy.security", group: "Legal pages", label: "Privacy · Data security", type: "textarea", value: "We have put in place appropriate security measures to prevent your personal data from being accidentally lost, used or accessed in an unauthorised way, altered or disclosed. We limit access to your personal data to those employees, agents, contractors and other third parties who have a business need to know." },
   { key: "privacy.rights", group: "Legal pages", label: "Privacy · Your legal rights", type: "textarea", value: "Under certain circumstances, you have rights under data protection laws in relation to your personal data, including the right to request access, correction, erasure, restriction, transfer, or to object to processing." },
 
+  // Contact page
+  { key: "contact.eyebrow", group: "Contact page", label: "Eyebrow label", type: "text", value: "Contact Support" },
+  { key: "contact.heading", group: "Contact page", label: "Headline (first line)", type: "text", value: "We're here" },
+  { key: "contact.headingAccent", group: "Contact page", label: "Headline (accent line)", type: "text", value: "for you." },
+  { key: "contact.intro", group: "Contact page", label: "Intro paragraph", type: "textarea", value: "Have a question about a booking or want to partner with us? Reach out and our team of travel experts will assist you." },
+  { key: "contact.email", group: "Contact page", label: "Email shown on card", type: "email", value: "hello@flybeth.com" },
+  { key: "contact.phone", group: "Contact page", label: "Phone shown on card", type: "text", value: "+1 (800) FLY-BETH" },
+  { key: "contact.phoneHref", group: "Contact page", label: "Phone dial value", type: "phone", value: "+18003592384" },
+  { key: "contact.address", group: "Contact page", label: "Corporate office address", type: "textarea", help: "Line breaks are preserved", value: "1500 S Dairy Ashford Road\nSuite 207 # 703\nHouston, TX 77077" },
+  { key: "contact.hours", group: "Contact page", label: "Support hours", type: "textarea", help: "Line breaks are preserved", value: "Mon - Fri: 9:00 AM - 6:00 PM (GMT)\nSat: 10:00 AM - 2:00 PM (GMT)" },
+  { key: "privacy.email", group: "Legal pages", label: "Privacy contact email", type: "email", value: "privacy@flybeth.com" },
+
   // Social
+  { key: "social.linkedin", group: "Social links", label: "LinkedIn URL", type: "url", value: "https://linkedin.com/company/flybeth" },
   { key: "social.facebook", group: "Social links", label: "Facebook URL", type: "url", value: "https://facebook.com/flybeth" },
   { key: "social.instagram", group: "Social links", label: "Instagram URL", type: "url", value: "https://instagram.com/flybeth" },
   { key: "social.x", group: "Social links", label: "X (Twitter) URL", type: "url", value: "https://x.com/flybeth" },
