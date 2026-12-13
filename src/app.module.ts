@@ -52,6 +52,7 @@ import { StaysModule } from "./modules/stays/stays.module";
 import { TrackingModule } from "./modules/tracking/tracking.module";
 import { IntegrationsModule } from "./modules/integrations/integrations.module";
 import { PackagesModule } from "./modules/packages/packages.module";
+import { SiteContentModule } from "./modules/site-content/site-content.module";
 import { CarsModule } from "./modules/cars/cars.module";
 import { CruisesModule } from "./modules/cruises/cruises.module";
 import { StaffModule } from "./modules/staff/staff.module";
@@ -171,6 +172,7 @@ import { AppController } from "./app.controller";
     EsimsModule,
     IntegrationsModule,
     PackagesModule,
+    SiteContentModule,
     CarsModule,
     CruisesModule,
     StaffModule,
