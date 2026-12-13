@@ -1,5 +1,5 @@
 // src/modules/packages/packages.service.ts
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
 import { Package, PackageDocument } from "./schemas/package.schema";
@@ -14,20 +14,162 @@ export class PackagesService {
     private staysIntegration: StaysIntegrationService,
   ) {}
 
-  async create(createPackageDto: any): Promise<PackageDocument> {
-    // Calculate total price based on inputs (simplified logic)
-    const discountFactor = 1 - (createPackageDto.discountPercentage || 0) / 100;
-    const totalPrice = createPackageDto.basePrice * discountFactor;
+  /**
+   * Normalises the pricing surface so every deal — regardless of type — has a
+   * consistent `fromPrice` (lowest positive tier), `totalPrice` and slug.
+   */
+  private normalise(input: any) {
+    const data = { ...input };
 
-    const newPackage = new this.packageModel({
-      ...createPackageDto,
-      totalPrice,
-    });
+    const tiers: Record<string, number> = {
+      single: 0, sharing: 0, family3: 0, family4: 0, family5: 0, family6: 0, family8: 0,
+      ...(data.priceTiers || {}),
+    };
+    for (const key of Object.keys(tiers)) {
+      tiers[key] = Math.max(0, Number(tiers[key]) || 0);
+    }
+    data.priceTiers = tiers;
+
+    const positive = Object.entries(tiers)
+      .filter(([, value]) => value > 0)
+      .map(([, value]) => value);
+    const cheapest = positive.length ? Math.min(...positive) : 0;
+
+    const discount = Math.min(100, Math.max(0, Number(data.discountPercentage) || 0));
+    data.discountPercentage = discount;
+
+    if (!data.fromPrice || Number(data.fromPrice) <= 0) data.fromPrice = cheapest;
+    if (!data.totalPrice || Number(data.totalPrice) <= 0) {
+      data.totalPrice = cheapest * (1 - discount / 100);
+    }
+    if (!data.basePrice || Number(data.basePrice) <= 0) {
+      data.basePrice = cheapest || Number(data.totalPrice) || 0;
+    }
+    if (data.fromPrice && discount > 0) {
+      data.fromPrice = Number((Number(data.fromPrice) * (1 - discount / 100)).toFixed(2));
+    }
+
+    data.currency = (data.currency || "USD").toUpperCase();
+
+    if (!data.slug && data.name) {
+      data.slug = `${String(data.name)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 70)}-${Math.random().toString(36).slice(2, 7)}`;
+    }
+
+    // Publishing implies being active; unpublishing takes it off the site.
+    if (data.isPublished === true) data.isActive = true;
+
+    return data;
+  }
+
+  /** Rejects incomplete deals before they reach the database. */
+  private validate(data: any) {
+    const errors: string[] = [];
+
+    if (!data.name || !String(data.name).trim()) errors.push("A deal title is required");
+    if (!data.description || !String(data.description).trim()) errors.push("A description is required");
+
+    const tiers = data.priceTiers || {};
+    const hasTier = Object.values(tiers).some((value: any) => Number(value) > 0);
+    if (!hasTier && !(Number(data.totalPrice) > 0)) {
+      errors.push("Set at least one price (per person, sharing or family)");
+    }
+
+    const currencies = ["USD", "NGN", "GBP", "EUR"];
+    if (data.currency && !currencies.includes(String(data.currency).toUpperCase())) {
+      errors.push(`Currency must be one of ${currencies.join(", ")}`);
+    }
+
+    if (data.validFrom && data.validUntil && new Date(data.validUntil) < new Date(data.validFrom)) {
+      errors.push("The travel end date cannot be before the start date");
+    }
+
+    if (data.isPublished === true && !(data.images && data.images.filter(Boolean).length)) {
+      errors.push("Add at least one image before publishing");
+    }
+
+    if (data.dealType === "package") {
+      const composition = data.composition || {};
+      const components = ["flight", "hotel", "visa", "transfers", "tours", "car"].filter(
+        (key) => composition[key] === true,
+      );
+      if (composition && Object.keys(composition).length && !components.length) {
+        errors.push("Choose what the package includes (flight, hotel, transfers…)");
+      }
+    }
+
+    if (errors.length) throw new BadRequestException(errors);
+  }
+
+  async create(createPackageDto: any): Promise<PackageDocument> {
+    const data = this.normalise(createPackageDto);
+    this.validate(data);
+    const newPackage = new this.packageModel(data);
     return newPackage.save();
+  }
+
+  /** Admin listing: includes drafts, supports type/search filters and paging. */
+  async findAllAdmin(query: any) {
+    const filter: any = {};
+    if (query.type && query.type !== "all") filter.dealType = query.type;
+    if (query.status === "published") filter.isPublished = true;
+    if (query.status === "draft") filter.isPublished = { $ne: true };
+    if (query.search) {
+      filter.$or = [
+        { name: { $regex: String(query.search), $options: "i" } },
+        { destination: { $regex: String(query.search), $options: "i" } },
+      ];
+    }
+
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(60, Math.max(1, Number(query.limit) || 20));
+
+    const [items, total] = await Promise.all([
+      this.packageModel
+        .find(filter)
+        .sort({ updatedAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean()
+        .exec(),
+      this.packageModel.countDocuments(filter).exec(),
+    ]);
+
+    return { items, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) };
+  }
+
+  async duplicate(id: string): Promise<PackageDocument> {
+    const source: any = await this.packageModel.findById(id).lean().exec();
+    if (!source) throw new NotFoundException("Deal not found");
+
+    delete source._id;
+    delete source.createdAt;
+    delete source.updatedAt;
+
+    return this.packageModel.create(
+      this.normalise({
+        ...source,
+        name: `${source.name} (copy)`,
+        slug: "",
+        isPublished: false,
+        isFeatured: false,
+        isActive: false,
+      }),
+    );
   }
 
   async findAll(query: any): Promise<PackageDocument[]> {
     const filter: any = { isActive: true };
+
+    if (query.type && query.type !== "all") {
+      filter.dealType = query.type;
+    }
+
+    // Drafts never reach the storefront; legacy rows without the flag stay visible.
+    filter.isPublished = { $ne: false };
 
     // Date validity check (a missing validFrom/validUntil means "always valid")
     const now = new Date();
@@ -201,8 +343,14 @@ export class PackagesService {
   }
 
   async update(id: string, data: any): Promise<PackageDocument> {
+    const existing: any = await this.packageModel.findById(id).lean().exec();
+    if (!existing) throw new NotFoundException("Deal not found");
+
+    const merged = this.normalise({ ...existing, ...data });
+    this.validate(merged);
+
     const updated = await this.packageModel
-        .findByIdAndUpdate(id, { $set: data }, { new: true })
+        .findByIdAndUpdate(id, { $set: merged }, { new: true })
         .exec();
     if (!updated) throw new NotFoundException('Package not found');
     return updated as unknown as PackageDocument;
@@ -225,13 +373,15 @@ export class PackagesService {
     const base = (process.env.CLIENT_URL || 'https://flybeth.com').replace(/\/+$/, '');
     const url = `${base}/p/${pkg._id}`;
 
-    const price = Number(pkg.totalPrice ?? pkg.basePrice ?? 0);
+    const price = Number(pkg.totalPrice || pkg.fromPrice || pkg.basePrice || 0);
+    const currency = (pkg.currency || 'USD').toUpperCase();
+    const symbol = currency === 'NGN' ? '₦' : currency === 'GBP' ? '£' : currency === 'EUR' ? '€' : '$';
     const discount = Number(pkg.discountPercentage || 0);
     const nights = pkg.duration ? `${pkg.duration} night${pkg.duration === 1 ? '' : 's'}` : '';
 
     const title = discount > 0 ? `${pkg.name} — ${discount}% off` : pkg.name;
     const priceLine = price > 0
-      ? `From $${price.toLocaleString('en-US', { maximumFractionDigits: 0 })} per person${discount > 0 ? ` (${discount}% off)` : ''}`
+      ? `From ${symbol}${price.toLocaleString('en-US', { maximumFractionDigits: 0 })} per person${discount > 0 ? ` (${discount}% off)` : ''}`
       : '';
 
     const hashedDestination = (pkg.destination || '')
@@ -303,12 +453,14 @@ export class PackagesService {
         .replace(/"/g, '&quot;');
 
     const discount = Number(pkg.discountPercentage || 0);
-    const price = Number(pkg.totalPrice ?? pkg.basePrice ?? 0);
+    const price = Number(pkg.totalPrice || pkg.fromPrice || pkg.basePrice || 0);
+    const currency = (pkg.currency || 'USD').toUpperCase();
+    const symbol = currency === 'NGN' ? '₦' : currency === 'GBP' ? '£' : currency === 'EUR' ? '€' : '$';
     const image = (pkg.images && pkg.images[0]) || `${base}/og-package.jpg`;
     const title = `${pkg.name}${discount > 0 ? ` — ${discount}% off` : ''} | Flybeth`;
     const description = `${pkg.destination ? `${pkg.destination} · ` : ''}${
       pkg.duration ? `${pkg.duration} nights · ` : ''
-    }From $${price.toLocaleString('en-US', { maximumFractionDigits: 0 })} per person.`;
+    }From ${symbol}${price.toLocaleString('en-US', { maximumFractionDigits: 0 })} per person.`;
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -340,9 +492,11 @@ export class PackagesService {
 </html>`;
   }
 
-  async findFeatured(): Promise<PackageDocument[]> {
+  async findFeatured(type?: string): Promise<PackageDocument[]> {
+    const filter: any = { isActive: true, isFeatured: true, isPublished: { $ne: false } };
+    if (type && type !== "all") filter.dealType = type;
     return this.packageModel
-      .find({ isActive: true, isFeatured: true })
+      .find(filter)
       .populate("flight")
       .populate("stay")
       .populate("car")

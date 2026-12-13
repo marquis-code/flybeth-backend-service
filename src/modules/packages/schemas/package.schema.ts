@@ -4,8 +4,32 @@ import { Document, Types, Schema as MongooseSchema } from "mongoose";
 
 export type PackageDocument = Package & Document;
 
+/** Every sellable deal type the admin can create. */
+export const DEAL_TYPES = [
+  "package",
+  "flight",
+  "hotel",
+  "car",
+  "transfer",
+  "activity",
+  "cruise",
+] as const;
+
+/** Price points a deal can be sold at, per occupancy. */
+export const PRICE_TIERS = [
+  "single",
+  "sharing",
+  "family3",
+  "family4",
+  "family5",
+  "family6",
+  "family8",
+] as const;
+
 @Schema({ timestamps: true })
 export class Package {
+  /* ── Identity ─────────────────────────────────────────────── */
+
   @Prop({ required: true, index: "text" })
   name: string;
 
@@ -13,29 +37,152 @@ export class Package {
   description: string;
 
   @Prop()
+  summary: string;
+
+  @Prop({ enum: DEAL_TYPES, default: "package", index: true })
+  dealType: string;
+
+  @Prop({ index: true })
+  slug: string;
+
+  @Prop()
   destination: string;
 
   @Prop()
-  duration: number; // in nights
+  country: string;
 
   @Prop()
-  stars: number;
+  departureCity: string;
+
+  @Prop()
+  supplier: string;
+
+  /* ── What the deal includes ───────────────────────────────── */
+
+  /**
+   * Components bundled into the deal. Mirrors the Flybeth package variants:
+   * flight + hotel, + visa, + transfers, + tours, + car.
+   */
+  @Prop({
+    type: Object,
+    default: () => ({
+      flight: false,
+      hotel: false,
+      visa: false,
+      transfers: false,
+      tours: false,
+      car: false,
+    }),
+  })
+  composition: {
+    flight: boolean;
+    hotel: boolean;
+    visa: boolean;
+    transfers: boolean;
+    tours: boolean;
+    car: boolean;
+  };
 
   @Prop([String])
   inclusions: string[];
 
-  @Prop({ default: false })
-  isFeatured: boolean;
+  @Prop([String])
+  exclusions: string[];
+
+  @Prop([String])
+  highlights: string[];
+
+  @Prop()
+  terms: string;
+
+  /* ── Trip shape ───────────────────────────────────────────── */
+
+  @Prop()
+  duration: number; // nights
+
+  @Prop()
+  days: number;
+
+  @Prop()
+  stars: number;
+
+  @Prop({ type: Date })
+  validFrom: Date;
+
+  @Prop({ type: Date })
+  validUntil: Date;
+
+  /** Last day travellers can pay / book. */
+  @Prop({ type: Date })
+  bookingDeadline: Date;
+
+  /* ── Pricing ──────────────────────────────────────────────── */
+
+  @Prop({ default: "USD" })
+  currency: string;
+
+  @Prop({
+    type: Object,
+    default: () => ({
+      single: 0,
+      sharing: 0,
+      family3: 0,
+      family4: 0,
+      family5: 0,
+      family6: 0,
+      family8: 0,
+    }),
+  })
+  priceTiers: Record<string, number>;
+
+  /** Lowest sellable price; kept in sync so listings/filters stay simple. */
+  @Prop({ default: 0 })
+  fromPrice: number;
+
+  @Prop()
+  basePrice: number;
+
+  @Prop({ default: 0, min: 0, max: 100 })
+  discountPercentage: number;
+
+  @Prop()
+  totalPrice: number;
+
+  /* ── Media & contact ──────────────────────────────────────── */
 
   @Prop([String])
   images: string[];
 
-  // Flight component (could be a specific flight ID or a route)
-  // For simplicity, we'll link to a specific flight for now
+  @Prop()
+  flyerUrl: string;
+
+  @Prop()
+  contactPhone: string;
+
+  @Prop()
+  contactEmail: string;
+
+  /* ── Publishing ───────────────────────────────────────────── */
+
+  @Prop({ default: false })
+  isFeatured: boolean;
+
+  @Prop({ default: true })
+  isActive: boolean;
+
+  @Prop({ default: false, index: true })
+  isPublished: boolean;
+
+  @Prop()
+  seoTitle: string;
+
+  @Prop()
+  seoDescription: string;
+
+  /** Legacy component links, retained for the older package records. */
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: "Flight" })
   flight: Types.ObjectId;
 
-  // Stay component
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: "Stay" })
   stay: Types.ObjectId;
 
@@ -43,30 +190,13 @@ export class Package {
   car: Types.ObjectId;
 
   @Prop({
-    required: true,
-    enum: ["hotel+flight", "hotel+flight+car", "flight+car", "hotel+car"],
+    default: "hotel+flight",
+    enum: ["hotel+flight", "hotel+flight+car", "flight+car", "hotel+car", "custom"],
   })
   packageType: string;
-
-  // Total price calculations
-  @Prop({ required: true })
-  basePrice: number;
-
-  @Prop({ required: true, min: 0, max: 100 })
-  discountPercentage: number; // e.g., 15% off
-
-  @Prop({ required: true })
-  totalPrice: number; // basePrice * (1 - discount/100)
-
-  @Prop({ default: true })
-  isActive: boolean;
-
-  @Prop({ type: Date })
-  validFrom: Date;
-
-  @Prop({ type: Date })
-  validUntil: Date;
 }
 
 export const PackageSchema = SchemaFactory.createForClass(Package);
 PackageSchema.index({ totalPrice: 1 });
+PackageSchema.index({ dealType: 1, isPublished: 1, isActive: 1 });
+PackageSchema.index({ slug: 1 });

@@ -29,10 +29,22 @@ export class PackagesController {
     return this.packagesService.findAll(query);
   }
 
+  @Permissions(Permission.MANAGE_PACKAGES)
+  @Get("admin/list")
+  findAllAdmin(@Query() query: any) {
+    return this.packagesService.findAllAdmin(query);
+  }
+
+  @Permissions(Permission.MANAGE_PACKAGES)
+  @Post(":id/duplicate")
+  duplicate(@Param("id") id: string) {
+    return this.packagesService.duplicate(id);
+  }
+
   @Public()
   @Get("featured")
-  getFeatured() {
-    return this.packagesService.findFeatured();
+  getFeatured(@Query("type") type?: string) {
+    return this.packagesService.findFeatured(type);
   }
 
   @Public()
