@@ -1,0 +1,64 @@
+import { Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
+import { Document, Types, Schema as MongooseSchema } from "mongoose";
+
+export type DealBookingDocument = DealBooking & Document;
+
+export const BOOKING_STATUSES = ["pending", "paid", "confirmed", "cancelled", "failed"] as const;
+
+@Schema({ timestamps: true, collection: "deal_bookings" })
+export class DealBooking {
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: "Package", required: true, index: true })
+  dealId: Types.ObjectId;
+
+  @Prop({ required: true })
+  dealName: string;
+
+  @Prop()
+  dealType: string;
+
+  @Prop({ required: true })
+  tier: string;
+
+  @Prop({ required: true })
+  currency: string;
+
+  /** Price of one unit (per person, or per family for family tiers). */
+  @Prop({ required: true })
+  unitPrice: number;
+
+  @Prop({ default: 1 })
+  units: number;
+
+  @Prop({ default: 1 })
+  travellers: number;
+
+  @Prop({ type: Date })
+  travelDate: Date;
+
+  @Prop({ type: Object, default: {} })
+  customer: { name: string; email: string; phone: string; notes?: string };
+
+  @Prop({ required: true })
+  amount: number;
+
+  @Prop({ enum: BOOKING_STATUSES, default: "pending", index: true })
+  status: string;
+
+  @Prop({ unique: true })
+  reference: string;
+
+  @Prop()
+  paymentProvider: string;
+
+  @Prop()
+  paymentUrl: string;
+
+  @Prop({ type: Date })
+  paidAt: Date;
+
+  @Prop()
+  adminNote: string;
+}
+
+export const DealBookingSchema = SchemaFactory.createForClass(DealBooking);
+DealBookingSchema.index({ status: 1, createdAt: -1 });

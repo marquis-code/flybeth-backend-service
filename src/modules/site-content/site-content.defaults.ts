@@ -52,6 +52,12 @@ export const SITE_CONTENT_DEFAULTS: ContentField[] = [
   { key: "deals.cruise.title", group: "Deals sections", label: "Cruise deals — heading", type: "text", value: "Cruise deals" },
   { key: "deals.cruise.caption", group: "Deals sections", label: "Cruise deals — caption", type: "text", value: "Curated by Flybeth — booked with a real human on call 24/7." },
 
+  // Promotions strip
+  { key: "promo.strip.title", group: "Promotions", label: "Strip heading", type: "text", value: "More ways to save" },
+  { key: "promo.strip.caption", group: "Promotions", label: "Strip caption", type: "textarea", value: "Travel deals, app offers and extra rewards." },
+  { key: "promo.strip.cta", group: "Promotions", label: "Strip button label", type: "text", value: "Explore all deals" },
+  { key: "promo.strip.ctaLink", group: "Promotions", label: "Strip button link", type: "text", value: "/deals" },
+
   // Trust
   { key: "trust.line", group: "Trust strip", label: "Partner line", type: "text", value: "Powered by trusted travel partners" },
   { key: "trust.iata", group: "Trust strip", label: "Accreditation text", type: "text", value: "IATA-accredited agency" },
