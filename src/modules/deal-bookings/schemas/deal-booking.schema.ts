@@ -42,6 +42,10 @@ export class DealBooking {
   })
   children: Array<{ age: number; percent: number; price: number; label: string }>;
 
+  /** Extras and protection options selected during checkout. */
+  @Prop({ type: [Object], default: () => [] })
+  options: Array<{ optionId: string; label: string; group: string; per: string; price: number; quantity: number; amount: number }>;
+
   /** Line-by-line price breakdown so the admin can see how the total was built. */
   @Prop({ type: [Object], default: () => [] })
   breakdown: Array<{ label: string; quantity: number; unitPrice: number; amount: number }>;

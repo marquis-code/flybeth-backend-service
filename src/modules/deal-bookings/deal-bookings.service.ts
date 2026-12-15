@@ -5,6 +5,7 @@ import { randomBytes } from "crypto";
 import { DealBooking, DealBookingDocument } from "./schemas/deal-booking.schema";
 import { Package, PackageDocument } from "../packages/schemas/package.schema";
 import { PaystackProvider } from "../payments/providers/paystack.provider";
+import { DealOptionsService } from "../deal-options/deal-options.service";
 
 const DEFAULT_CHILD_BANDS = [
   { minAge: 0, maxAge: 1, label: "Infant (0-1)", percent: 10 },
@@ -23,6 +24,7 @@ export class DealBookingsService {
     @InjectModel(DealBooking.name) private bookings: Model<DealBookingDocument>,
     @InjectModel(Package.name) private packages: Model<PackageDocument>,
     private paystack: PaystackProvider,
+    private dealOptions: DealOptionsService,
   ) {}
 
   private bandFor(age: number, bands: Array<{ minAge: number; maxAge: number; percent: number; label: string }>) {
@@ -81,6 +83,32 @@ export class DealBookingsService {
       amount = Number(amount.toFixed(2));
     }
 
+    // Extras / protection selected at checkout (admin-configured options).
+    const requestedIds: string[] = Array.isArray(dto.options)
+      ? dto.options.map((o: any) => String(typeof o === "object" ? o?.id ?? o?._id : o)).filter(Boolean)
+      : [];
+    const selectedOptions: Array<{ optionId: string; label: string; group: string; per: string; price: number; quantity: number; amount: number }> = [];
+    if (requestedIds.length) {
+      const available = await this.dealOptions.publicList();
+      for (const option of available) {
+        if (!requestedIds.includes(String(option._id ?? option.id))) continue;
+        const quantity = option.per === "person" ? allPeople : 1;
+        const optionAmount = Number((Number(option.price || 0) * quantity).toFixed(2));
+        selectedOptions.push({
+          optionId: String(option._id ?? option.id),
+          label: option.label,
+          group: option.group,
+          per: option.per,
+          price: Number(option.price || 0),
+          quantity,
+          amount: optionAmount,
+        });
+        breakdown.push({ label: option.label, quantity, unitPrice: Number(option.price || 0), amount: optionAmount });
+        amount += optionAmount;
+      }
+      amount = Number(amount.toFixed(2));
+    }
+
     const customer = {
       name: String(dto.name || "").trim(),
       email: String(dto.email || "").trim().toLowerCase(),
@@ -103,6 +131,7 @@ export class DealBookingsService {
       travellers: allPeople,
       adults,
       children,
+      options: selectedOptions,
       breakdown,
       travelDate: dto.travelDate ? new Date(dto.travelDate) : undefined,
       customer,

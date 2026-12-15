@@ -54,6 +54,7 @@ import { IntegrationsModule } from "./modules/integrations/integrations.module";
 import { PackagesModule } from "./modules/packages/packages.module";
 import { PromotionsModule } from "./modules/promotions/promotions.module";
 import { DealBookingsModule } from "./modules/deal-bookings/deal-bookings.module";
+import { DealOptionsModule } from "./modules/deal-options/deal-options.module";
 import { SiteContentModule } from "./modules/site-content/site-content.module";
 import { CarsModule } from "./modules/cars/cars.module";
 import { CruisesModule } from "./modules/cruises/cruises.module";
@@ -176,6 +177,7 @@ import { AppController } from "./app.controller";
     PackagesModule,
     PromotionsModule,
     DealBookingsModule,
+    DealOptionsModule,
     SiteContentModule,
     CarsModule,
     CruisesModule,

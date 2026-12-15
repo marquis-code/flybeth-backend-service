@@ -23,6 +23,8 @@ import { Package, PackageDocument } from "../packages/schemas/package.schema";
 import { DEAL_SEEDS } from "../packages/deals.seed";
 import { Promotion, PromotionDocument } from "../promotions/schemas/promotion.schema";
 import { PROMOTION_SAMPLES } from "../promotions/promotions.samples";
+import { DealOption, DealOptionDocument } from "../deal-options/schemas/deal-option.schema";
+import { DEAL_OPTION_SAMPLES } from "../deal-options/deal-options.samples";
 
 @Injectable()
 export class SeedService implements OnModuleInit {
@@ -40,6 +42,7 @@ export class SeedService implements OnModuleInit {
     @InjectModel(Department.name) private departmentModel: Model<DepartmentDocument>,
     @InjectModel(Package.name) private packageModel: Model<PackageDocument>,
     @InjectModel(Promotion.name) private promotionModel: Model<PromotionDocument>,
+    @InjectModel(DealOption.name) private dealOptionModel: Model<DealOptionDocument>,
   ) {}
 
   async onModuleInit() {
@@ -59,6 +62,7 @@ export class SeedService implements OnModuleInit {
     await this.seedSecondaryAdmin();
     await this.seedDeals();
     await this.seedPromotions();
+    await this.seedDealOptions();
     await this.seedSocialManager();
     await this.seedDepartments();
   }
@@ -579,6 +583,19 @@ export class SeedService implements OnModuleInit {
    * never overwritten and deleted deals are not resurrected once edited.
    */
   /** Inserts the launch promotions once (matched on placement + title). */
+  /** Inserts the sample checkout options once. */
+  private async seedDealOptions() {
+    const existing = await this.dealOptionModel.find({}, { group: 1, label: 1 }).lean().exec();
+    const have = new Set(existing.map((o: any) => `${o.group}::${o.label}`));
+    let inserted = 0;
+    for (const sample of DEAL_OPTION_SAMPLES) {
+      if (have.has(`${sample.group}::${sample.label}`)) continue;
+      await this.dealOptionModel.create(sample);
+      inserted += 1;
+    }
+    if (inserted) this.logger.log(`Seeded ${inserted} deal options`);
+  }
+
   private async seedPromotions() {
     const existing = await this.promotionModel.find({}, { placement: 1, title: 1 }).lean().exec();
     const have = new Set(existing.map((p: any) => `${p.placement}::${p.title}`));

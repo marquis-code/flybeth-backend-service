@@ -5,6 +5,7 @@ import { DealBookingsService } from "./deal-bookings.service";
 import { DealBooking, DealBookingSchema } from "./schemas/deal-booking.schema";
 import { Package, PackageSchema } from "../packages/schemas/package.schema";
 import { PaymentsModule } from "../payments/payments.module";
+import { DealOptionsModule } from "../deal-options/deal-options.module";
 
 @Module({
   imports: [
@@ -13,6 +14,7 @@ import { PaymentsModule } from "../payments/payments.module";
       { name: Package.name, schema: PackageSchema },
     ]),
     PaymentsModule,
+    DealOptionsModule,
   ],
   controllers: [DealBookingsController],
   providers: [DealBookingsService],
