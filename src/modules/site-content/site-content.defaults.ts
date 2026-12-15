@@ -56,7 +56,7 @@ export const SITE_CONTENT_DEFAULTS: ContentField[] = [
   { key: "promo.strip.title", group: "Promotions", label: "Strip heading", type: "text", value: "More ways to save" },
   { key: "promo.strip.caption", group: "Promotions", label: "Strip caption", type: "textarea", value: "Travel deals, app offers and extra rewards." },
   { key: "promo.strip.cta", group: "Promotions", label: "Strip button label", type: "text", value: "Explore all deals" },
-  { key: "promo.strip.ctaLink", group: "Promotions", label: "Strip button link", type: "text", value: "/deals" },
+  { key: "promo.strip.ctaLink", group: "Promotions", label: "Strip button link", type: "text", value: "/packages" },
 
   // Trust
   { key: "trust.line", group: "Trust strip", label: "Partner line", type: "text", value: "Powered by trusted travel partners" },
