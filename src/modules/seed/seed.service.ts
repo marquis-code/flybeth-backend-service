@@ -50,6 +50,7 @@ export class SeedService implements OnModuleInit {
     await this.seedAirlines();
     await this.seedBankAccounts();
     await this.seedAdminUser();
+    await this.seedSecondaryAdmin();
     await this.seedSocialManager();
     await this.seedDepartments();
   }
@@ -559,6 +560,38 @@ export class SeedService implements OnModuleInit {
 
     await this.bankAccountModel.insertMany(accounts);
     this.logger.log(`Seeded ${accounts.length} bank accounts`);
+  }
+
+  /**
+   * Extra super admin for the platform owner. Created only when missing so a
+   * password changed in the UI is never overwritten by a reseed.
+   */
+  private async seedSecondaryAdmin() {
+    const email = 'markeyz.code@gmail.com';
+    const role = await this.roleModel.findOne({ name: Role.SUPER_ADMIN }).exec();
+    if (!role) return;
+
+    const existing = await this.userModel.findOne({ email }).exec();
+    if (existing) {
+      await this.userModel.updateOne(
+        { _id: existing._id },
+        { $set: { role: role._id, isVerified: true, isActive: true } },
+      ).exec();
+      return;
+    }
+
+    await this.userModel.create({
+      email,
+      password: await hashPassword('Flybeth2026@'),
+      firstName: 'Markeyz',
+      lastName: 'Code',
+      phone: '',
+      role: role._id,
+      isVerified: true,
+      isActive: true,
+      firstLogin: true,
+    });
+    this.logger.log(`Seeded secondary super admin: ${email}`);
   }
 
   private async seedSocialManager() {
