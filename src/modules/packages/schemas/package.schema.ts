@@ -57,6 +57,18 @@ export class Package {
   @Prop()
   supplier: string;
 
+  /**
+   * Who fulfils the deal: "business" = created and sold by Flybeth.
+   * Supplier values (duffel, amadeus, partner) mark deals imported from or
+   * fulfilled by a third party.
+   */
+  @Prop({ enum: ["business", "duffel", "amadeus", "partner"], default: "business", index: true })
+  source: string;
+
+  /** True for the sample deals we seeded so they can be recognised and removed. */
+  @Prop({ default: false })
+  isSample: boolean;
+
   /* ── What the deal includes ───────────────────────────────── */
 
   /**

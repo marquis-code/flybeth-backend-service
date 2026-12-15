@@ -52,6 +52,12 @@ export class PackagesService {
 
     data.currency = (data.currency || "USD").toUpperCase();
 
+    // Who fulfils the deal. Anything not explicitly a supplier is ours.
+    const SOURCES = ["business", "duffel", "amadeus", "partner"];
+    data.source = SOURCES.includes(String(data.source || "").toLowerCase())
+      ? String(data.source).toLowerCase()
+      : "business";
+
     // Child age bands: always a clean, sorted array with sane percentages.
     const DEFAULT_CHILD_PRICING = [
       { minAge: 0, maxAge: 1, label: "Infant (0-1)", percent: 10 },
@@ -136,6 +142,7 @@ export class PackagesService {
   async findAllAdmin(query: any) {
     const filter: any = {};
     if (query.type && query.type !== "all") filter.dealType = query.type;
+    if (query.source && query.source !== "all") filter.source = query.source;
     if (query.status === "published") filter.isPublished = true;
     if (query.status === "draft") filter.isPublished = { $ne: true };
     if (query.search) {

@@ -34,6 +34,8 @@ const base = {
   isActive: true,
   isPublished: true,
   isFeatured: true,
+  source: "business",
+  isSample: true,
 };
 
 const daysFromNow = (n: number) => {
