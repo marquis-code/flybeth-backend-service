@@ -135,6 +135,19 @@ export class Package {
   })
   priceTiers: Record<string, number>;
 
+  /**
+   * Child discounts by age band, applied to per-person fares.
+   * `percent` is the share of the adult fare charged (e.g. 75 = 25% off).
+   */
+  @Prop({
+    type: [Object],
+    default: () => [
+      { minAge: 0, maxAge: 1, label: "Infant (0-1)", percent: 10 },
+      { minAge: 2, maxAge: 11, label: "Child (2-11)", percent: 75 },
+    ],
+  })
+  childPricing: Array<{ minAge: number; maxAge: number; label: string; percent: number }>;
+
   /** Lowest sellable price; kept in sync so listings/filters stay simple. */
   @Prop({ default: 0 })
   fromPrice: number;

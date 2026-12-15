@@ -6,6 +6,11 @@ import { DealBooking, DealBookingDocument } from "./schemas/deal-booking.schema"
 import { Package, PackageDocument } from "../packages/schemas/package.schema";
 import { PaystackProvider } from "../payments/providers/paystack.provider";
 
+const DEFAULT_CHILD_BANDS = [
+  { minAge: 0, maxAge: 1, label: "Infant (0-1)", percent: 10 },
+  { minAge: 2, maxAge: 11, label: "Child (2-11)", percent: 75 },
+];
+
 const TIER_SIZE: Record<string, number> = {
   single: 1, sharing: 2, family3: 3, family4: 4, family5: 5, family6: 6, family8: 8,
 };
@@ -20,6 +25,10 @@ export class DealBookingsService {
     private paystack: PaystackProvider,
   ) {}
 
+  private bandFor(age: number, bands: Array<{ minAge: number; maxAge: number; percent: number; label: string }>) {
+    return (bands || []).find((b) => age >= b.minAge && age <= b.maxAge);
+  }
+
   /** Public: create a pending booking and start a Paystack payment. */
   async create(dto: any) {
     if (!Types.ObjectId.isValid(String(dto?.dealId))) throw new BadRequestException("Invalid deal");
@@ -32,10 +41,45 @@ export class DealBookingsService {
     const unitPrice = Number(deal.priceTiers?.[tier]) || 0;
     if (!unitPrice) throw new BadRequestException("That price option is not available");
 
-    const travellers = Math.max(1, Math.min(40, Number(dto.travellers) || 1));
+    const childAges: number[] = Array.isArray(dto.children)
+      ? dto.children
+          .map((c: any) => Number(typeof c === "object" ? c?.age : c))
+          .filter((a: number) => Number.isFinite(a) && a >= 0 && a <= 17)
+      : [];
+    const adults = Math.max(1, Math.min(30, Number(dto.adults) || Number(dto.travellers) || 1));
+    const allPeople = adults + childAges.length;
+    if (allPeople > 40) throw new BadRequestException("Too many travellers for one booking");
+
+    const bands = Array.isArray(deal.childPricing) && deal.childPricing.length ? deal.childPricing : DEFAULT_CHILD_BANDS;
     const size = TIER_SIZE[tier] || 1;
-    const units = tier.startsWith("family") ? Math.ceil(travellers / size) : travellers;
-    const amount = Number((unitPrice * units).toFixed(2));
+    let amount = 0;
+    let units = 1;
+    const breakdown: Array<{ label: string; quantity: number; unitPrice: number; amount: number }> = [];
+    const children: Array<{ age: number; percent: number; price: number; label: string }> = [];
+
+    if (tier.startsWith("family")) {
+      // Family prices are per package regardless of ages.
+      units = Math.ceil(allPeople / size);
+      amount = Number((unitPrice * units).toFixed(2));
+      breakdown.push({ label: `${tier} package (${allPeople} people)`, quantity: units, unitPrice, amount });
+    } else {
+      // Per-person fares: adults pay the tier price, children pay their age-band share.
+      const adultTotal = Number((adults * unitPrice).toFixed(2));
+      breakdown.push({ label: "Adults", quantity: adults, unitPrice, amount: adultTotal });
+      amount += adultTotal;
+
+      for (const age of childAges) {
+        const band = this.bandFor(age, bands);
+        const percent = band ? Number(band.percent) : 100;
+        const price = Number(((unitPrice * percent) / 100).toFixed(2));
+        const label = band?.label || `Child (age ${age})`;
+        children.push({ age, percent, price, label });
+        breakdown.push({ label: `${label}, age ${age}`, quantity: 1, unitPrice: price, amount: price });
+        amount += price;
+      }
+      units = adults;
+      amount = Number(amount.toFixed(2));
+    }
 
     const customer = {
       name: String(dto.name || "").trim(),
@@ -56,7 +100,10 @@ export class DealBookingsService {
       currency: (deal.currency || "USD").toUpperCase(),
       unitPrice,
       units,
-      travellers,
+      travellers: allPeople,
+      adults,
+      children,
+      breakdown,
       travelDate: dto.travelDate ? new Date(dto.travelDate) : undefined,
       customer,
       amount,

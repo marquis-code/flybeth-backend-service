@@ -52,6 +52,26 @@ export class PackagesService {
 
     data.currency = (data.currency || "USD").toUpperCase();
 
+    // Child age bands: always a clean, sorted array with sane percentages.
+    const DEFAULT_CHILD_PRICING = [
+      { minAge: 0, maxAge: 1, label: "Infant (0-1)", percent: 10 },
+      { minAge: 2, maxAge: 11, label: "Child (2-11)", percent: 75 },
+    ];
+    if (data.childPricing === undefined) {
+      data.childPricing = DEFAULT_CHILD_PRICING;
+    } else if (Array.isArray(data.childPricing)) {
+      data.childPricing = data.childPricing
+        .map((band: any) => ({
+          minAge: Math.max(0, Number(band.minAge) || 0),
+          maxAge: Math.max(0, Number(band.maxAge) || 0),
+          label: String(band.label || "").trim() || `Age ${band.minAge}-${band.maxAge}`,
+          percent: Math.min(100, Math.max(0, Number(band.percent) || 0)),
+        }))
+        .filter((band: any) => band.maxAge >= band.minAge)
+        .sort((a: any, b: any) => a.minAge - b.minAge);
+      if (!data.childPricing.length) data.childPricing = DEFAULT_CHILD_PRICING;
+    }
+
     if (!data.slug && data.name) {
       data.slug = `${String(data.name)
         .toLowerCase()

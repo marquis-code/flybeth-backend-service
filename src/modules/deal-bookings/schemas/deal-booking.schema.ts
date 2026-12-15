@@ -32,6 +32,20 @@ export class DealBooking {
   @Prop({ default: 1 })
   travellers: number;
 
+  @Prop({ default: 1 })
+  adults: number;
+
+  /** Each child with the age used to pick their discount band. */
+  @Prop({
+    type: [Object],
+    default: () => [],
+  })
+  children: Array<{ age: number; percent: number; price: number; label: string }>;
+
+  /** Line-by-line price breakdown so the admin can see how the total was built. */
+  @Prop({ type: [Object], default: () => [] })
+  breakdown: Array<{ label: string; quantity: number; unitPrice: number; amount: number }>;
+
   @Prop({ type: Date })
   travelDate: Date;
 
