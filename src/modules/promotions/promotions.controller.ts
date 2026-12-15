@@ -23,6 +23,18 @@ export class PromotionsController {
   }
 
   @Permissions(Permission.MANAGE_PACKAGES)
+  @Post("admin/samples")
+  seedSamples() {
+    return this.service.seedSamples();
+  }
+
+  @Permissions(Permission.MANAGE_PACKAGES)
+  @Delete("admin/samples")
+  removeSamples() {
+    return this.service.removeSamples();
+  }
+
+  @Permissions(Permission.MANAGE_PACKAGES)
   @Post()
   create(@Body() body: any) {
     return this.service.create(body);

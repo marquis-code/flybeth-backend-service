@@ -21,6 +21,8 @@ import { PermissionEntity, PermissionDocument } from "../access-control/schemas/
 import { Department, DepartmentDocument } from "../chat/schemas/department.schema";
 import { Package, PackageDocument } from "../packages/schemas/package.schema";
 import { DEAL_SEEDS } from "../packages/deals.seed";
+import { Promotion, PromotionDocument } from "../promotions/schemas/promotion.schema";
+import { PROMOTION_SAMPLES } from "../promotions/promotions.samples";
 
 @Injectable()
 export class SeedService implements OnModuleInit {
@@ -37,6 +39,7 @@ export class SeedService implements OnModuleInit {
     private permissionModel: Model<PermissionDocument>,
     @InjectModel(Department.name) private departmentModel: Model<DepartmentDocument>,
     @InjectModel(Package.name) private packageModel: Model<PackageDocument>,
+    @InjectModel(Promotion.name) private promotionModel: Model<PromotionDocument>,
   ) {}
 
   async onModuleInit() {
@@ -55,6 +58,7 @@ export class SeedService implements OnModuleInit {
     await this.seedAdminUser();
     await this.seedSecondaryAdmin();
     await this.seedDeals();
+    await this.seedPromotions();
     await this.seedSocialManager();
     await this.seedDepartments();
   }
@@ -574,6 +578,19 @@ export class SeedService implements OnModuleInit {
    * Inserts the curated launch deals once. Matched on slug so admin edits are
    * never overwritten and deleted deals are not resurrected once edited.
    */
+  /** Inserts the launch promotions once (matched on placement + title). */
+  private async seedPromotions() {
+    const existing = await this.promotionModel.find({}, { placement: 1, title: 1 }).lean().exec();
+    const have = new Set(existing.map((p: any) => `${p.placement}::${p.title}`));
+    let inserted = 0;
+    for (const sample of PROMOTION_SAMPLES) {
+      if (have.has(`${sample.placement}::${sample.title}`)) continue;
+      await this.promotionModel.create(sample);
+      inserted += 1;
+    }
+    if (inserted) this.logger.log(`Seeded ${inserted} sample promotions`);
+  }
+
   private async seedDeals() {
     const existing = await this.packageModel
       .find({ slug: { $in: DEAL_SEEDS.map((d: any) => d.slug) } }, { slug: 1 })

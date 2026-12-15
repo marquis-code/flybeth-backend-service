@@ -15,6 +15,7 @@ import {
 import { User, UserSchema } from "../users/schemas/user.schema";
 import { Department, DepartmentSchema } from "../chat/schemas/department.schema";
 import { Package, PackageSchema } from "../packages/schemas/package.schema";
+import { Promotion, PromotionSchema } from "../promotions/schemas/promotion.schema";
 
 import { RoleEntity, RoleSchema } from "../access-control/schemas/role.schema";
 import { PermissionEntity, PermissionSchema } from "../access-control/schemas/permission.schema";
@@ -30,6 +31,7 @@ import { PermissionEntity, PermissionSchema } from "../access-control/schemas/pe
       { name: PermissionEntity.name, schema: PermissionSchema },
       { name: Department.name, schema: DepartmentSchema },
       { name: Package.name, schema: PackageSchema },
+      { name: Promotion.name, schema: PromotionSchema },
     ]),
   ],
   providers: [SeedService],
