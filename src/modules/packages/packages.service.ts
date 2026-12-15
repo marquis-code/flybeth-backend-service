@@ -4,6 +4,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { Model } from "mongoose";
 import { Package, PackageDocument } from "./schemas/package.schema";
 import { FlightsIntegrationService } from "../integrations/flights-integration.service";
+import { DEAL_SEEDS } from "./deals.seed";
 import { StaysIntegrationService } from "../integrations/stays-integration.service";
 
 @Injectable()
@@ -139,6 +140,46 @@ export class PackagesService {
     ]);
 
     return { items, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) };
+  }
+
+  /** Re-inserts the curated sample deals that are missing (optionally one type). */
+  async seedSamples(type?: string) {
+    const seeds = type && type !== "all"
+      ? DEAL_SEEDS.filter((d: any) => d.dealType === type)
+      : DEAL_SEEDS;
+    const existing = await this.packageModel
+      .find({ slug: { $in: seeds.map((d: any) => d.slug) } }, { slug: 1 })
+      .lean()
+      .exec();
+    const have = new Set(existing.map((d: any) => d.slug));
+
+    let inserted = 0;
+    for (const deal of seeds) {
+      if (have.has(deal.slug)) continue;
+      const tiers = deal.priceTiers || {};
+      const positive = Object.values(tiers)
+        .map((v: any) => Number(v) || 0)
+        .filter((v: number) => v > 0);
+      const cheapest = positive.length ? Math.min(...positive) : 0;
+      await this.packageModel.create({
+        ...deal,
+        fromPrice: cheapest,
+        totalPrice: cheapest,
+        basePrice: cheapest,
+      });
+      inserted += 1;
+    }
+    return { inserted, skipped: seeds.length - inserted };
+  }
+
+  /** Removes only the shipped sample deals (optionally one type). */
+  async removeSamples(type?: string) {
+    const slugs = (type && type !== "all"
+      ? DEAL_SEEDS.filter((d: any) => d.dealType === type)
+      : DEAL_SEEDS
+    ).map((d: any) => d.slug);
+    const res = await this.packageModel.deleteMany({ slug: { $in: slugs } }).exec();
+    return { removed: res.deletedCount || 0 };
   }
 
   async duplicate(id: string): Promise<PackageDocument> {

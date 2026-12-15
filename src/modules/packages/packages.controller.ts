@@ -41,6 +41,18 @@ export class PackagesController {
     return this.packagesService.duplicate(id);
   }
 
+  @Permissions(Permission.MANAGE_PACKAGES)
+  @Post("admin/samples")
+  seedSamples(@Query("type") type?: string) {
+    return this.packagesService.seedSamples(type);
+  }
+
+  @Permissions(Permission.MANAGE_PACKAGES)
+  @Delete("admin/samples")
+  removeSamples(@Query("type") type?: string) {
+    return this.packagesService.removeSamples(type);
+  }
+
   @Public()
   @Get("featured")
   getFeatured(@Query("type") type?: string) {
