@@ -36,6 +36,22 @@ export const SITE_CONTENT_DEFAULTS: ContentField[] = [
   { key: "deals.subheading", group: "Deals sections", label: "Featured deals sub-heading", type: "textarea", value: "Hand-picked fares and packages, updated daily." },
   { key: "deals.cta", group: "Deals sections", label: "Deals link label", type: "text", value: "See all deals" },
 
+  // Deals sections (per product type)
+  { key: "deals.flight.title", group: "Deals sections", label: "Flight deals — heading", type: "text", value: "Flight deals" },
+  { key: "deals.flight.caption", group: "Deals sections", label: "Flight deals — caption", type: "text", value: "Curated by Flybeth — booked with a real human on call 24/7." },
+  { key: "deals.hotel.title", group: "Deals sections", label: "Hotel deals — heading", type: "text", value: "Hotel deals" },
+  { key: "deals.hotel.caption", group: "Deals sections", label: "Hotel deals — caption", type: "text", value: "Curated by Flybeth — booked with a real human on call 24/7." },
+  { key: "deals.transfer.title", group: "Deals sections", label: "Transfer deals — heading", type: "text", value: "Transfer deals" },
+  { key: "deals.transfer.caption", group: "Deals sections", label: "Transfer deals — caption", type: "text", value: "Curated by Flybeth — booked with a real human on call 24/7." },
+  { key: "deals.activity.title", group: "Deals sections", label: "Activities & tours — heading", type: "text", value: "Activities & tours deals" },
+  { key: "deals.activity.caption", group: "Deals sections", label: "Activities & tours — caption", type: "text", value: "Curated by Flybeth — booked with a real human on call 24/7." },
+  { key: "deals.car.title", group: "Deals sections", label: "Car rental deals — heading", type: "text", value: "Car rental deals" },
+  { key: "deals.car.caption", group: "Deals sections", label: "Car rental deals — caption", type: "text", value: "Curated by Flybeth — booked with a real human on call 24/7." },
+  { key: "deals.package.title", group: "Deals sections", label: "Package deals — heading", type: "text", value: "Holiday package deals" },
+  { key: "deals.package.caption", group: "Deals sections", label: "Package deals — caption", type: "text", value: "Curated by Flybeth — booked with a real human on call 24/7." },
+  { key: "deals.cruise.title", group: "Deals sections", label: "Cruise deals — heading", type: "text", value: "Cruise deals" },
+  { key: "deals.cruise.caption", group: "Deals sections", label: "Cruise deals — caption", type: "text", value: "Curated by Flybeth — booked with a real human on call 24/7." },
+
   // Trust
   { key: "trust.line", group: "Trust strip", label: "Partner line", type: "text", value: "Powered by trusted travel partners" },
   { key: "trust.iata", group: "Trust strip", label: "Accreditation text", type: "text", value: "IATA-accredited agency" },

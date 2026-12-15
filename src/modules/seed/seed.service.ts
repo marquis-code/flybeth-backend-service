@@ -19,6 +19,8 @@ import { hashPassword } from "../../common/utils/crypto.util";
 import { RoleEntity, RoleDocument } from "../access-control/schemas/role.schema";
 import { PermissionEntity, PermissionDocument } from "../access-control/schemas/permission.schema";
 import { Department, DepartmentDocument } from "../chat/schemas/department.schema";
+import { Package, PackageDocument } from "../packages/schemas/package.schema";
+import { DEAL_SEEDS } from "../packages/deals.seed";
 
 @Injectable()
 export class SeedService implements OnModuleInit {
@@ -34,6 +36,7 @@ export class SeedService implements OnModuleInit {
     @InjectModel(PermissionEntity.name)
     private permissionModel: Model<PermissionDocument>,
     @InjectModel(Department.name) private departmentModel: Model<DepartmentDocument>,
+    @InjectModel(Package.name) private packageModel: Model<PackageDocument>,
   ) {}
 
   async onModuleInit() {
@@ -51,6 +54,7 @@ export class SeedService implements OnModuleInit {
     await this.seedBankAccounts();
     await this.seedAdminUser();
     await this.seedSecondaryAdmin();
+    await this.seedDeals();
     await this.seedSocialManager();
     await this.seedDepartments();
   }
@@ -566,6 +570,36 @@ export class SeedService implements OnModuleInit {
    * Extra super admin for the platform owner. Created only when missing so a
    * password changed in the UI is never overwritten by a reseed.
    */
+  /**
+   * Inserts the curated launch deals once. Matched on slug so admin edits are
+   * never overwritten and deleted deals are not resurrected once edited.
+   */
+  private async seedDeals() {
+    const existing = await this.packageModel
+      .find({ slug: { $in: DEAL_SEEDS.map((d: any) => d.slug) } }, { slug: 1 })
+      .lean()
+      .exec();
+    const have = new Set(existing.map((d: any) => d.slug));
+
+    let inserted = 0;
+    for (const deal of DEAL_SEEDS) {
+      if (have.has(deal.slug)) continue;
+      const tiers = deal.priceTiers || {};
+      const positive = Object.values(tiers)
+        .map((v: any) => Number(v) || 0)
+        .filter((v: number) => v > 0);
+      const cheapest = positive.length ? Math.min(...positive) : 0;
+      await this.packageModel.create({
+        ...deal,
+        fromPrice: cheapest,
+        totalPrice: cheapest,
+        basePrice: cheapest,
+      });
+      inserted += 1;
+    }
+    if (inserted) this.logger.log(`Seeded ${inserted} curated deals`);
+  }
+
   private async seedSecondaryAdmin() {
     const email = 'markeyz.code@gmail.com';
     const role = await this.roleModel.findOne({ name: Role.SUPER_ADMIN }).exec();
