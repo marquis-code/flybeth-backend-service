@@ -5,6 +5,7 @@ import { randomBytes } from "crypto";
 import { DealBooking, DealBookingDocument } from "./schemas/deal-booking.schema";
 import { Package, PackageDocument } from "../packages/schemas/package.schema";
 import { PaystackProvider } from "../payments/providers/paystack.provider";
+import { StripeProvider } from "../payments/providers/stripe.provider";
 import { DealOptionsService } from "../deal-options/deal-options.service";
 import { CurrencyService } from "../currency/currency.service";
 
@@ -27,6 +28,7 @@ export class DealBookingsService {
     private paystack: PaystackProvider,
     private dealOptions: DealOptionsService,
     private currency: CurrencyService,
+    private stripe: StripeProvider,
   ) {}
 
   private bandFor(age: number, bands: Array<{ minAge: number; maxAge: number; percent: number; label: string }>) {
@@ -176,25 +178,73 @@ export class DealBookingsService {
       reference,
     });
 
-    // Start a payment. If Paystack is unavailable the booking still exists and
+    // Start a payment. NGN goes through Paystack; other currencies (USD, EUR,
+    // GBP…) go through Stripe Checkout because Paystack only settles NGN for
+    // this account. If a gateway is unavailable the booking stays pending so
     // an admin can confirm it manually.
-    try {
-      const base = (process.env.CLIENT_URL || "https://flybeth.com").replace(/\/+$/, "");
+    const base = (process.env.CLIENT_URL || "https://flybeth.com").replace(/\/+$/, "");
+    const callbackUrl = `${base}/bookings/confirm`;
+
+    const tryPaystack = async () => {
       const res: any = await this.paystack.initializeTransaction({
         amount: chargeAmount,
         currency: chargeCurrency,
         email: customer.email,
         reference,
-        callbackUrl: `${base}/bookings/confirm?reference=${reference}`,
+        callbackUrl: `${callbackUrl}?reference=${reference}`,
         metadata: { kind: "deal", dealId: String(deal._id), bookingId: String(booking._id) },
       });
       const url = res?.data?.authorization_url;
-      if (url) {
-        await this.bookings.updateOne({ _id: booking._id }, { $set: { paymentUrl: url, paymentProvider: "paystack" } });
-        return { booking: { ...booking.toObject(), paymentUrl: url }, paymentUrl: url };
+      if (!url) return null;
+      await this.bookings.updateOne(
+        { _id: booking._id },
+        { $set: { paymentUrl: url, paymentProvider: "paystack", providerReference: reference } },
+      );
+      return { booking: { ...booking.toObject(), paymentUrl: url, paymentProvider: "paystack" }, paymentUrl: url };
+    };
+
+    const tryStripe = async () => {
+      const res: any = await this.stripe.createSession({
+        amount: chargeAmount,
+        currency: chargeCurrency,
+        bookingId: String(booking._id),
+        reference,
+        callbackUrl,
+        email: customer.email,
+      });
+      const url = res?.url;
+      if (!url) return null;
+      await this.bookings.updateOne(
+        { _id: booking._id },
+        { $set: { paymentUrl: url, paymentProvider: "stripe", providerReference: res.orderId } },
+      );
+      return { booking: { ...booking.toObject(), paymentUrl: url, paymentProvider: "stripe" }, paymentUrl: url };
+    };
+
+    const useStripe = chargeCurrency !== "NGN";
+    if (useStripe) {
+      try {
+        const out = await tryStripe();
+        if (out) return out;
+      } catch (error: any) {
+        this.logger.error(`Stripe init failed for ${reference}: ${error?.message || error}`);
       }
+    }
+
+    try {
+      const out = await tryPaystack();
+      if (out) return out;
     } catch (error: any) {
       this.logger.error(`Paystack init failed for ${reference}: ${error?.message || error}`);
+    }
+
+    if (!useStripe) {
+      try {
+        const out = await tryStripe();
+        if (out) return out;
+      } catch (error: any) {
+        this.logger.error(`Stripe init failed for ${reference}: ${error?.message || error}`);
+      }
     }
 
     return { booking: booking.toObject(), paymentUrl: null };
@@ -207,12 +257,21 @@ export class DealBookingsService {
     if (booking.status === "paid" || booking.status === "confirmed") return booking;
 
     try {
-      const res: any = await this.paystack.verifyTransaction(reference);
-      const tx = res?.data;
-      if (tx?.status === "success" && Number(tx.amount) >= Math.round(booking.amount * 100)) {
-        booking.status = "paid";
-        booking.paidAt = new Date();
-        await booking.save();
+      if (booking.paymentProvider === "stripe" && booking.providerReference) {
+        const session: any = await this.stripe.captureOrder(booking.providerReference);
+        if (session?.payment_status === "paid") {
+          booking.status = "paid";
+          booking.paidAt = new Date();
+          await booking.save();
+        }
+      } else {
+        const res: any = await this.paystack.verifyTransaction(reference);
+        const tx = res?.data;
+        if (tx?.status === "success" && Number(tx.amount) >= Math.round(booking.amount * 100)) {
+          booking.status = "paid";
+          booking.paidAt = new Date();
+          await booking.save();
+        }
       }
     } catch (error: any) {
       this.logger.warn(`Verify failed for ${reference}: ${error?.message || error}`);

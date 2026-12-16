@@ -78,6 +78,9 @@ export class DealBooking {
   @Prop()
   paymentUrl: string;
 
+  @Prop()
+  providerReference: string;
+
   @Prop({ type: Date })
   paidAt: Date;
 
