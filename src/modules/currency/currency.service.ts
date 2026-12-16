@@ -29,27 +29,37 @@ export class CurrencyService implements OnModuleInit {
       rates[c.currency] = parseFloat(marketRate.toFixed(4));
     });
 
+    // USD is the implicit base and may not be listed in the saved rates.
+    rates["USD"] = rates["USD"] ?? 1;
+    rates[baseCurrency.toUpperCase()] = 1;
+
     return rates;
   }
 
   async convert(amount: number, fromCurrency: string, toCurrency: string): Promise<any> {
-    if (fromCurrency === toCurrency) {
-      return { convertedAmount: amount, exchangeRate: 1, fromCurrency, toCurrency };
+    const from = String(fromCurrency || "USD").toUpperCase();
+    const to = String(toCurrency || "USD").toUpperCase();
+    if (from === to) {
+      return { convertedAmount: amount, exchangeRate: 1, fromCurrency: from, toCurrency: to };
     }
 
-    const rates = await this.getExchangeRates(fromCurrency);
-    const rate = rates[toCurrency];
+    // Rates are expressed as "units of currency per 1 USD", so cross-convert
+    // through USD. This works even when USD itself is not in the saved list.
+    const rates = await this.getExchangeRates("USD");
+    const fromRate = from === "USD" ? 1 : rates[from];
+    const toRate = to === "USD" ? 1 : rates[to];
 
-    if (!rate) {
-      this.logger.warn(`Exchange rate not found for ${fromCurrency} → ${toCurrency}`);
-      return { convertedAmount: amount, exchangeRate: 1, fromCurrency, toCurrency };
+    if (!fromRate || !toRate) {
+      this.logger.warn(`Exchange rate not found for ${from} → ${to}`);
+      return { convertedAmount: amount, exchangeRate: 1, fromCurrency: from, toCurrency: to };
     }
 
+    const rate = toRate / fromRate;
     return {
       convertedAmount: Math.round(amount * rate * 100) / 100,
-      exchangeRate: rate,
-      fromCurrency,
-      toCurrency,
+      exchangeRate: parseFloat(rate.toFixed(6)),
+      fromCurrency: from,
+      toCurrency: to,
     };
   }
 

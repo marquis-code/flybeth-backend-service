@@ -6,6 +6,7 @@ import { DealBooking, DealBookingDocument } from "./schemas/deal-booking.schema"
 import { Package, PackageDocument } from "../packages/schemas/package.schema";
 import { PaystackProvider } from "../payments/providers/paystack.provider";
 import { DealOptionsService } from "../deal-options/deal-options.service";
+import { CurrencyService } from "../currency/currency.service";
 
 const DEFAULT_CHILD_BANDS = [
   { minAge: 0, maxAge: 1, label: "Infant (0-1)", percent: 10 },
@@ -25,6 +26,7 @@ export class DealBookingsService {
     @InjectModel(Package.name) private packages: Model<PackageDocument>,
     private paystack: PaystackProvider,
     private dealOptions: DealOptionsService,
+    private currency: CurrencyService,
   ) {}
 
   private bandFor(age: number, bands: Array<{ minAge: number; maxAge: number; percent: number; label: string }>) {
@@ -118,6 +120,38 @@ export class DealBookingsService {
     if (!customer.name) throw new BadRequestException("Your name is required");
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(customer.email)) throw new BadRequestException("A valid email is required");
 
+    // Charge in the currency the customer is browsing in (e.g. USD), not
+    // necessarily the deal's base currency.
+    const baseAmount = amount;
+    const baseCurrency = (deal.currency || "USD").toUpperCase();
+    const payCurrency = String(dto.paymentCurrency || baseCurrency).toUpperCase();
+    let chargeAmount = baseAmount;
+    let chargeCurrency = baseCurrency;
+    if (payCurrency !== baseCurrency) {
+      try {
+        const conv: any = await this.currency.convert(baseAmount, baseCurrency, payCurrency);
+        if (conv?.convertedAmount && conv.exchangeRate !== 1) {
+          chargeAmount = Number(conv.convertedAmount);
+          chargeCurrency = payCurrency;
+          const scale = chargeAmount / (baseAmount || 1);
+          const round = (n: number) => Math.round(n * 100) / 100;
+          if (scale !== 1) {
+            for (const line of breakdown) {
+              line.amount = round(line.amount * scale);
+              line.unitPrice = round(line.unitPrice * scale);
+            }
+            for (const child of children) child.price = round(child.price * scale);
+            for (const opt of selectedOptions) {
+              opt.price = round(opt.price * scale);
+              opt.amount = round(opt.amount * scale);
+            }
+          }
+        }
+      } catch (error: any) {
+        this.logger.warn(`Currency conversion ${baseCurrency}→${payCurrency} failed: ${error?.message || error}`);
+      }
+    }
+
     const reference = `FB-${Date.now().toString(36).toUpperCase()}-${randomBytes(3).toString("hex").toUpperCase()}`;
 
     const booking = await this.bookings.create({
@@ -125,7 +159,7 @@ export class DealBookingsService {
       dealName: deal.name,
       dealType: deal.dealType,
       tier,
-      currency: (deal.currency || "USD").toUpperCase(),
+      currency: chargeCurrency,
       unitPrice,
       units,
       travellers: allPeople,
@@ -135,7 +169,9 @@ export class DealBookingsService {
       breakdown,
       travelDate: dto.travelDate ? new Date(dto.travelDate) : undefined,
       customer,
-      amount,
+      amount: chargeAmount,
+      baseAmount,
+      baseCurrency,
       status: "pending",
       reference,
     });
@@ -145,8 +181,8 @@ export class DealBookingsService {
     try {
       const base = (process.env.CLIENT_URL || "https://flybeth.com").replace(/\/+$/, "");
       const res: any = await this.paystack.initializeTransaction({
-        amount,
-        currency: booking.currency,
+        amount: chargeAmount,
+        currency: chargeCurrency,
         email: customer.email,
         reference,
         callbackUrl: `${base}/bookings/confirm?reference=${reference}`,

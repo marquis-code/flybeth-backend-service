@@ -59,6 +59,13 @@ export class DealBooking {
   @Prop({ required: true })
   amount: number;
 
+  /** Total in the deal's own currency (before converting to the payment currency). */
+  @Prop()
+  baseAmount: number;
+
+  @Prop()
+  baseCurrency: string;
+
   @Prop({ enum: BOOKING_STATUSES, default: "pending", index: true })
   status: string;
 
