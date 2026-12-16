@@ -365,6 +365,7 @@ export class DealBookingsService {
       } catch (error: any) {
         this.logger.error(`PayPal init failed for ${reference}: ${error?.message || error}`);
       }
+      throw new BadRequestException("PayPal is unavailable right now — please pay by card instead");
     }
 
     const tryPaystack = async () => {

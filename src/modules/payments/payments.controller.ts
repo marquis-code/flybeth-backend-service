@@ -14,6 +14,7 @@ import {
 import { ApiTags, ApiOperation, ApiBearerAuth } from "@nestjs/swagger";
 import { Request } from "express";
 import { PaymentsService } from "./payments.service";
+import { PaypalProvider } from "./providers/paypal.provider";
 import { InitializePaymentDto, RefundPaymentDto } from "./dto/payment.dto";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Public } from "../../common/decorators/public.decorator";
@@ -27,17 +28,21 @@ import { PaymentProvider } from "../../common/constants/roles.constant";
 @ApiTags("Payments")
 @Controller("payments")
 export class PaymentsController {
-  constructor(private readonly paymentsService: PaymentsService) {}
+  constructor(
+    private readonly paymentsService: PaymentsService,
+    private readonly paypal: PaypalProvider,
+  ) {}
 
   @Public()
   @Get("public-config")
   @ApiOperation({ summary: "Publishable keys for on-page payment methods" })
-  publicConfig() {
+  async publicConfig() {
     return {
       stripePublishableKey: process.env.STRIPE_PUBLISHABLE_KEY || "",
       paypalClientId: process.env.PAYPAL_CLIENT_ID || "",
       paypalMode: process.env.PAYPAL_MODE || "sandbox",
       paystackPublicKey: process.env.PAYSTACK_PUBLIC_KEY || "",
+      paypalAvailable: await this.paypal.isAvailable(),
     };
   }
 

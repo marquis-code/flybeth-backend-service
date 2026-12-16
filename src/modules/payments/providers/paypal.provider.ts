@@ -21,6 +21,24 @@ export class PaypalProvider {
       : "https://api-m.sandbox.paypal.com";
   }
 
+  private availabilityCache: { value: boolean; at: number } | null = null;
+
+  /** Cached check that the configured PayPal credentials can obtain a token. */
+  async isAvailable(): Promise<boolean> {
+    if (this.availabilityCache && Date.now() - this.availabilityCache.at < 5 * 60 * 1000) {
+      return this.availabilityCache.value;
+    }
+    let ok = false;
+    try {
+      await this.getAccessToken();
+      ok = true;
+    } catch {
+      ok = false;
+    }
+    this.availabilityCache = { value: ok, at: Date.now() };
+    return ok;
+  }
+
   private async getAccessToken(): Promise<string> {
     try {
       const auth = Buffer.from(`${this.clientId}:${this.clientSecret}`).toString("base64");
