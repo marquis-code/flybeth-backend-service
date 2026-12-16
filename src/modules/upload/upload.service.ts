@@ -141,6 +141,45 @@ export class UploadService {
    * Absolute base for asset URLs. Defaults to the production API host so a
    * missing env var can never produce localhost image links in production.
    */
+  private cloudinaryAuth(): { cloud: string; header: string } | null {
+    const cloud = this.configService.get<string>("CLOUDINARY_CLOUD_NAME");
+    const key = this.configService.get<string>("CLOUDINARY_API_KEY");
+    const secret = this.configService.get<string>("CLOUDINARY_API_SECRET");
+    if (!cloud || !key || !secret) return null;
+    return { cloud, header: `Basic ${Buffer.from(`${key}:${secret}`).toString("base64")}` };
+  }
+
+  /** Lists files uploaded to Cloudinary under our flybeth/ folder. */
+  private async listCloudinary(folder?: string): Promise<any[]> {
+    const auth = this.cloudinaryAuth();
+    if (!auth) return [];
+    const prefix = folder ? `flybeth/${folder}/` : "flybeth/";
+    const out: any[] = [];
+    for (const resourceType of ["image", "video", "raw"]) {
+      try {
+        const res = await fetch(
+          `https://api.cloudinary.com/v1_1/${auth.cloud}/resources/${resourceType}?prefix=${encodeURIComponent(prefix)}&max_results=100&type=upload`,
+          { headers: { Authorization: auth.header } },
+        );
+        if (!res.ok) continue;
+        const json: any = await res.json();
+        for (const r of json?.resources || []) {
+          out.push({
+            publicId: r.public_id,
+            url: r.secure_url || r.url,
+            size: r.bytes,
+            createdAt: new Date(r.created_at),
+            filename: String(r.public_id).split("/").pop(),
+            folder: (String(r.public_id).split("/").slice(1, -1).join("/")) || "general",
+          });
+        }
+      } catch (e: any) {
+        this.logger.warn(`Cloudinary list (${resourceType}) failed: ${e?.message}`);
+      }
+    }
+    return out;
+  }
+
   private publicBase(): string {
     const configured = this.configService.get<string>("PUBLIC_BASE_URL");
     if (configured) return String(configured).replace(/\/+$/, "");
@@ -284,6 +323,23 @@ export class UploadService {
       return;
     }
 
+    // Files uploaded through Cloudinary are destroyed via its Admin API.
+    if (String(publicId).startsWith("flybeth/")) {
+      const auth = this.cloudinaryAuth();
+      if (auth) {
+        for (const resourceType of ["image", "video", "raw"]) {
+          const res = await fetch(
+            `https://api.cloudinary.com/v1_1/${auth.cloud}/resources/${resourceType}/upload?public_id=${encodeURIComponent(String(publicId))}`,
+            { method: "DELETE", headers: { Authorization: auth.header } },
+          );
+          if (res.ok) {
+            this.logger.log(`File deleted from Cloudinary: ${publicId}`);
+            return;
+          }
+        }
+      }
+    }
+
     try {
       const command = new DeleteObjectCommand({
         Bucket: this.bucketName,
@@ -319,8 +375,10 @@ export class UploadService {
       this.logger.warn(`S3 list failed, falling back to stored assets: ${error?.message}`);
     }
 
-    // S3 is unavailable (or empty) — list the files that live in the MongoDB
-    // asset store, which is where uploads are kept when S3 rejects the key.
+    // S3 is unavailable (or empty) — list files from Cloudinary (where
+    // production uploads land) and the MongoDB asset store (local fallback).
+    const fromCloud = await this.listCloudinary(folder);
+
     const filter: any = {};
     if (folder) filter.folder = folder;
     const assets = await this.assetModel
@@ -333,7 +391,7 @@ export class UploadService {
     const base = this.publicBase();
     const prefix = this.configService.get<string>("API_PREFIX", "api/v1");
 
-    return (assets as any[]).map((asset) => ({
+    const fromDb = (assets as any[]).map((asset) => ({
       publicId: `asset/${asset._id}`,
       assetId: String(asset._id),
       url: `${base}/${prefix}/upload/assets/${asset._id}`,
@@ -343,5 +401,9 @@ export class UploadService {
       size: asset.size,
       createdAt: asset.createdAt,
     }));
+
+    return [...fromCloud, ...fromDb].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
   }
 }
