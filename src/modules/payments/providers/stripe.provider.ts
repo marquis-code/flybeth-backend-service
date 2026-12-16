@@ -82,6 +82,39 @@ export class StripeProvider {
     }
   }
 
+  /** Embedded card/wallet payment (Stripe Payment Element). */
+  async createPaymentIntent(params: {
+    amount: number;
+    currency: string;
+    reference: string;
+    metadata?: Record<string, any>;
+  }) {
+    try {
+      const intent = await this.stripe.paymentIntents.create(
+        {
+          amount: Math.round(params.amount * 100),
+          currency: params.currency.toLowerCase(),
+          automatic_payment_methods: { enabled: true },
+          metadata: { reference: params.reference, ...(params.metadata || {}) },
+        },
+        { idempotencyKey: `flybeth-${params.reference}` },
+      );
+      return { id: intent.id, clientSecret: intent.client_secret };
+    } catch (error: any) {
+      this.logger.error("Failed to create Stripe PaymentIntent", error?.message || error);
+      throw new BadRequestException("Card payment is unavailable right now");
+    }
+  }
+
+  async retrievePaymentIntent(id: string) {
+    try {
+      return await this.stripe.paymentIntents.retrieve(id);
+    } catch (error: any) {
+      this.logger.error(`Failed to retrieve PaymentIntent ${id}`, error?.message || error);
+      throw new BadRequestException("Could not verify card payment");
+    }
+  }
+
   async captureOrder(sessionId: string) {
     try {
       const session = await this.stripe.checkout.sessions.retrieve(sessionId);

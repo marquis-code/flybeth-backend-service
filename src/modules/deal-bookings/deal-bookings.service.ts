@@ -6,6 +6,7 @@ import { DealBooking, DealBookingDocument } from "./schemas/deal-booking.schema"
 import { Package, PackageDocument } from "../packages/schemas/package.schema";
 import { PaystackProvider } from "../payments/providers/paystack.provider";
 import { StripeProvider } from "../payments/providers/stripe.provider";
+import { PaypalProvider } from "../payments/providers/paypal.provider";
 import { DealOptionsService } from "../deal-options/deal-options.service";
 import { CurrencyService } from "../currency/currency.service";
 import { CouponsService } from "../coupons/coupons.service";
@@ -31,6 +32,7 @@ export class DealBookingsService {
     private currency: CurrencyService,
     private stripe: StripeProvider,
     private coupons: CouponsService,
+    private paypal: PaypalProvider,
   ) {}
 
   /** Maps a deal type to the coupon category used by the promotions admin. */
@@ -289,6 +291,7 @@ export class DealBookingsService {
       breakdown,
       travelDate: dto.travelDate ? new Date(dto.travelDate) : undefined,
       customer,
+      billing: dto.billing && typeof dto.billing === "object" ? dto.billing : {},
       amount: chargeAmount,
       baseAmount,
       baseCurrency,
@@ -310,6 +313,59 @@ export class DealBookingsService {
     // an admin can confirm it manually.
     const base = (process.env.CLIENT_URL || "https://flybeth.com").replace(/\/+$/, "");
     const callbackUrl = `${base}/bookings/confirm`;
+
+    const method = String(dto.paymentMethod || "").toLowerCase();
+
+    // On-page card / wallet payment via a Stripe PaymentIntent. Stripe does not
+    // support NGN, so naira bookings keep the hosted Paystack flow below.
+    if (["card", "googlepay"].includes(method) && chargeCurrency !== "NGN") {
+      try {
+        const intent: any = await this.stripe.createPaymentIntent({
+          amount: chargeAmount,
+          currency: chargeCurrency,
+          reference,
+          metadata: { kind: "deal", dealId: String(deal._id), bookingId: String(booking._id) },
+        });
+        await this.bookings.updateOne(
+          { _id: booking._id },
+          { $set: { paymentProvider: "stripe", providerReference: intent.id } },
+        );
+        return {
+          booking: booking.toObject(),
+          clientSecret: intent.clientSecret,
+          paymentProvider: "stripe",
+          reference,
+        };
+      } catch (error: any) {
+        this.logger.error(`Stripe intent failed for ${reference}: ${error?.message || error}`);
+      }
+    }
+
+    // PayPal: create the order, redirect for approval, capture on return.
+    if (method === "paypal") {
+      try {
+        const order: any = await this.paypal.createOrder({
+          amount: chargeAmount,
+          currency: chargeCurrency,
+          bookingId: String(booking._id),
+          reference,
+          callbackUrl,
+        });
+        if (order?.url) {
+          await this.bookings.updateOne(
+            { _id: booking._id },
+            { $set: { paymentProvider: "paypal", providerReference: order.orderId, paymentUrl: order.url } },
+          );
+          return {
+            booking: { ...booking.toObject(), paymentUrl: order.url },
+            paymentUrl: order.url,
+            paymentProvider: "paypal",
+          };
+        }
+      } catch (error: any) {
+        this.logger.error(`PayPal init failed for ${reference}: ${error?.message || error}`);
+      }
+    }
 
     const tryPaystack = async () => {
       const res: any = await this.paystack.initializeTransaction({
@@ -384,8 +440,24 @@ export class DealBookingsService {
 
     try {
       if (booking.paymentProvider === "stripe" && booking.providerReference) {
-        const session: any = await this.stripe.captureOrder(booking.providerReference);
-        if (session?.payment_status === "paid") {
+        if (String(booking.providerReference).startsWith("pi_")) {
+          const intent: any = await this.stripe.retrievePaymentIntent(booking.providerReference);
+          if (intent?.status === "succeeded") {
+            booking.status = "paid";
+            booking.paidAt = new Date();
+            await booking.save();
+          }
+        } else {
+          const session: any = await this.stripe.captureOrder(booking.providerReference);
+          if (session?.payment_status === "paid") {
+            booking.status = "paid";
+            booking.paidAt = new Date();
+            await booking.save();
+          }
+        }
+      } else if (booking.paymentProvider === "paypal" && booking.providerReference) {
+        const capture: any = await this.paypal.captureOrder(booking.providerReference);
+        if (capture?.status === "COMPLETED") {
           booking.status = "paid";
           booking.paidAt = new Date();
           await booking.save();

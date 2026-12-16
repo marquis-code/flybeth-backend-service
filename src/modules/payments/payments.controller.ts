@@ -30,6 +30,18 @@ export class PaymentsController {
   constructor(private readonly paymentsService: PaymentsService) {}
 
   @Public()
+  @Get("public-config")
+  @ApiOperation({ summary: "Publishable keys for on-page payment methods" })
+  publicConfig() {
+    return {
+      stripePublishableKey: process.env.STRIPE_PUBLISHABLE_KEY || "",
+      paypalClientId: process.env.PAYPAL_CLIENT_ID || "",
+      paypalMode: process.env.PAYPAL_MODE || "sandbox",
+      paystackPublicKey: process.env.PAYSTACK_PUBLIC_KEY || "",
+    };
+  }
+
+  @Public()
   @Post("initialize")
   @ApiBearerAuth()
   @ApiOperation({ summary: "Initialize a payment for a booking" })

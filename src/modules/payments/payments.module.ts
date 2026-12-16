@@ -46,6 +46,6 @@ import { SezzleService } from "./bnpl/services/sezzle.service";
     AfterpayService,
     SezzleService
   ],
-  exports: [PaymentsService, BnplFactory, PaystackProvider, StripeProvider],
+  exports: [PaymentsService, BnplFactory, PaystackProvider, StripeProvider, PaypalProvider],
 })
 export class PaymentsModule {}

@@ -59,6 +59,10 @@ export class DealBooking {
   @Prop({ type: [Object], default: () => [] })
   upsells: Array<{ dealId: string; name: string; dealType: string; amount: number; currency: string }>;
 
+  /** Billing address captured on the payment step. */
+  @Prop({ type: Object, default: () => ({}) })
+  billing: Record<string, any>;
+
   /** Promo code applied, and the discount it gave in the base currency. */
   @Prop()
   couponCode: string;
