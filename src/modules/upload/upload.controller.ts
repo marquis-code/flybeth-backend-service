@@ -66,9 +66,17 @@ export class UploadController {
       res.status(404).json({ message: "Asset not found" });
       return;
     }
+    // The buffer is stored as a Mongo/BSON Binary; send raw bytes, not the object.
+    const raw: any = asset.data;
+    const bytes = Buffer.isBuffer(raw)
+      ? raw
+      : raw?.buffer
+        ? Buffer.from(raw.buffer)
+        : Buffer.from(raw?.data || raw || []);
     res.type(asset.mimeType);
     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    res.send(asset.data);
+    res.setHeader("Content-Length", String(bytes.length));
+    res.send(bytes);
   }
 
   @Delete(":publicId")

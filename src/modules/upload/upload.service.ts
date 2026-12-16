@@ -271,6 +271,19 @@ export class UploadService {
   }
 
   async deleteFile(publicId: string): Promise<void> {
+    // Files stored in the MongoDB fallback are addressed as asset/<id>.
+    const assetId = String(publicId || "").startsWith("asset/")
+      ? String(publicId).slice(6)
+      : /^[a-f0-9]{24}$/i.test(String(publicId || ""))
+        ? String(publicId)
+        : null;
+    if (assetId) {
+      const removed = await this.assetModel.findByIdAndDelete(assetId).exec();
+      if (!removed) throw new BadRequestException("File not found");
+      this.logger.log(`Asset deleted from database: ${assetId}`);
+      return;
+    }
+
     try {
       const command = new DeleteObjectCommand({
         Bucket: this.bucketName,
@@ -294,15 +307,41 @@ export class UploadService {
 
       const result = await this.s3Client.send(command);
 
-      return (result.Contents || []).map((item: any) => ({
-        publicId: item.Key,
-        url: `https://${this.bucketName}.s3.${this.region}.amazonaws.com/${item.Key}`,
-        size: item.Size,
-        createdAt: item.LastModified,
-      }));
+      if (result.Contents && result.Contents.length) {
+        return result.Contents.map((item: any) => ({
+          publicId: item.Key,
+          url: `https://${this.bucketName}.s3.${this.region}.amazonaws.com/${item.Key}`,
+          size: item.Size,
+          createdAt: item.LastModified,
+        }));
+      }
     } catch (error: any) {
-      this.logger.error(`S3 List failed: ${error.message}`);
-      throw new BadRequestException("Failed to fetch storage items");
+      this.logger.warn(`S3 list failed, falling back to stored assets: ${error?.message}`);
     }
+
+    // S3 is unavailable (or empty) — list the files that live in the MongoDB
+    // asset store, which is where uploads are kept when S3 rejects the key.
+    const filter: any = {};
+    if (folder) filter.folder = folder;
+    const assets = await this.assetModel
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .select("-data")
+      .lean()
+      .exec();
+
+    const base = this.publicBase();
+    const prefix = this.configService.get<string>("API_PREFIX", "api/v1");
+
+    return (assets as any[]).map((asset) => ({
+      publicId: `asset/${asset._id}`,
+      assetId: String(asset._id),
+      url: `${base}/${prefix}/upload/assets/${asset._id}`,
+      filename: asset.filename,
+      folder: asset.folder,
+      mimeType: asset.mimeType,
+      size: asset.size,
+      createdAt: asset.createdAt,
+    }));
   }
 }
