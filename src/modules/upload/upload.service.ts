@@ -323,18 +323,38 @@ export class UploadService {
       return;
     }
 
-    // Files uploaded through Cloudinary are destroyed via its Admin API.
+    // Files uploaded through Cloudinary are destroyed with a signed request.
     if (String(publicId).startsWith("flybeth/")) {
-      const auth = this.cloudinaryAuth();
-      if (auth) {
+      const cloud = this.configService.get<string>("CLOUDINARY_CLOUD_NAME");
+      const key = this.configService.get<string>("CLOUDINARY_API_KEY");
+      const secret = this.configService.get<string>("CLOUDINARY_API_SECRET");
+      if (cloud && key && secret) {
+        const timestamp = Math.floor(Date.now() / 1000);
+        const signature = createHash("sha1")
+          .update(`public_id=${publicId}&timestamp=${timestamp}${secret}`)
+          .digest("hex");
+        const body = new URLSearchParams({
+          public_id: String(publicId),
+          api_key: key,
+          timestamp: String(timestamp),
+          signature,
+        });
         for (const resourceType of ["image", "video", "raw"]) {
-          const res = await fetch(
-            `https://api.cloudinary.com/v1_1/${auth.cloud}/resources/${resourceType}/upload?public_id=${encodeURIComponent(String(publicId))}`,
-            { method: "DELETE", headers: { Authorization: auth.header } },
-          );
-          if (res.ok) {
-            this.logger.log(`File deleted from Cloudinary: ${publicId}`);
-            return;
+          try {
+            const res = await fetch(
+              `https://api.cloudinary.com/v1_1/${cloud}/${resourceType}/destroy`,
+              { method: "POST", body },
+            );
+            const json: any = await res.json().catch(() => ({}));
+            if (json?.result === "ok") {
+              this.logger.log(`File deleted from Cloudinary (${resourceType}): ${publicId}`);
+              return;
+            }
+            if (json?.result === "error" || res.status === 401) {
+              this.logger.warn(`Cloudinary destroy failed (${resourceType}): ${json?.error?.message || res.status}`);
+            }
+          } catch (e: any) {
+            this.logger.warn(`Cloudinary destroy error: ${e?.message}`);
           }
         }
       }
