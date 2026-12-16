@@ -11,6 +11,13 @@ export class DealBookingsController {
   constructor(private readonly service: DealBookingsService) {}
 
   @Public()
+  /** Validate a promo code against a checkout total (public). */
+  @Post("promo")
+  promo(@Body() dto: any) {
+    return this.service.promo(dto);
+  }
+
+  @Public()
   @Post()
   create(@Body() body: any) {
     return this.service.create(body);

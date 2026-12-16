@@ -8,6 +8,7 @@ import { PaystackProvider } from "../payments/providers/paystack.provider";
 import { StripeProvider } from "../payments/providers/stripe.provider";
 import { DealOptionsService } from "../deal-options/deal-options.service";
 import { CurrencyService } from "../currency/currency.service";
+import { CouponsService } from "../coupons/coupons.service";
 
 const DEFAULT_CHILD_BANDS = [
   { minAge: 0, maxAge: 1, label: "Infant (0-1)", percent: 10 },
@@ -29,7 +30,29 @@ export class DealBookingsService {
     private dealOptions: DealOptionsService,
     private currency: CurrencyService,
     private stripe: StripeProvider,
+    private coupons: CouponsService,
   ) {}
+
+  /** Maps a deal type to the coupon category used by the promotions admin. */
+  private productFor(dealType?: string): string {
+    switch (String(dealType || "")) {
+      case "flight": return "flights";
+      case "hotel": return "stays";
+      case "car": return "cars";
+      default: return "packages";
+    }
+  }
+
+  /** Public: validate a promo code against the current checkout total. */
+  async promo(dto: any) {
+    if (!Types.ObjectId.isValid(String(dto?.dealId))) throw new BadRequestException("Invalid deal");
+    const deal: any = await this.packages.findById(dto.dealId).lean().exec();
+    if (!deal || deal.isActive === false) throw new NotFoundException("Deal not available");
+    const amount = Math.max(0, Number(dto.amount) || 0);
+    const currency = String(dto.currency || deal.currency || "USD").toUpperCase();
+    const result = await this.coupons.validate(String(dto.code || ""), amount, this.productFor(deal.dealType), currency);
+    return result;
+  }
 
   private bandFor(age: number, bands: Array<{ minAge: number; maxAge: number; percent: number; label: string }>) {
     return (bands || []).find((b) => age >= b.minAge && age <= b.maxAge);
@@ -145,6 +168,64 @@ export class DealBookingsService {
       amount = Number(amount.toFixed(2));
     }
 
+    const baseCurrency = String(deal.currency || "USD").toUpperCase();
+
+    // Optional add-ons: upsell deals (hotel / car) alongside the booking.
+    const upsells: Array<{ dealId: string; name: string; dealType: string; amount: number; currency: string }> = [];
+    const upsellIds: string[] = Array.isArray(dto.upsellDealIds)
+      ? [...new Set(dto.upsellDealIds.map((x: any) => String(x)))].filter((id: string) => id && id !== String(deal._id)).slice(0, 2) as string[]
+      : [];
+    for (const upsellId of upsellIds) {
+      if (!Types.ObjectId.isValid(upsellId)) continue;
+      const extra: any = await this.packages.findById(upsellId).lean().exec();
+      if (!extra || extra.isActive === false || !["hotel", "car"].includes(extra.dealType)) continue;
+      const tierPrices = Object.values(extra.priceTiers || {}).map((v: any) => Number(v) || 0).filter((v) => v > 0);
+      const rawPrice = Number(extra.fromPrice) || (tierPrices.length ? Math.min(...tierPrices) : 0) || Number(extra.totalPrice) || 0;
+      if (!rawPrice) continue;
+      let upsellAmount = rawPrice;
+      const upsellCurrency = String(extra.currency || "USD").toUpperCase();
+      if (upsellCurrency !== baseCurrency) {
+        try {
+          const conv: any = await this.currency.convert(rawPrice, upsellCurrency, baseCurrency);
+          if (conv?.convertedAmount) upsellAmount = Number(conv.convertedAmount);
+        } catch {}
+      }
+      upsellAmount = Math.round(upsellAmount * 100) / 100;
+      breakdown.push({
+        label: `Add ${extra.dealType === "hotel" ? "hotel" : "car"}: ${extra.name}`,
+        quantity: 1,
+        unitPrice: upsellAmount,
+        amount: upsellAmount,
+      });
+      amount = Number((amount + upsellAmount).toFixed(2));
+      upsells.push({ dealId: upsellId, name: extra.name, dealType: extra.dealType, amount: upsellAmount, currency: baseCurrency });
+    }
+
+    // Promo code / coupon.
+    let couponCode: string | undefined;
+    let couponDiscount = 0;
+    if (dto.couponCode) {
+      const result = await this.coupons.validate(String(dto.couponCode), amount, this.productFor(deal.dealType), baseCurrency);
+      if (!result.valid) throw new BadRequestException(result.reason || "That promo code is not valid");
+      if (result.discount && result.discount > 0) {
+        let discountInBase = Number(result.discount);
+        const discountCurrency = String(result.discountCurrency || "USD").toUpperCase();
+        if (discountCurrency !== baseCurrency) {
+          try {
+            const conv: any = await this.currency.convert(result.discount, discountCurrency, baseCurrency);
+            if (conv?.convertedAmount) discountInBase = Number(conv.convertedAmount);
+          } catch {}
+        }
+        discountInBase = Math.min(amount, Math.round(discountInBase * 100) / 100);
+        if (discountInBase > 0) {
+          couponCode = result.code;
+          couponDiscount = discountInBase;
+          breakdown.push({ label: `Promo code ${result.code}`, quantity: 1, unitPrice: -discountInBase, amount: -discountInBase });
+          amount = Number((amount - discountInBase).toFixed(2));
+        }
+      }
+    }
+
     const customer = {
       name: String(dto.name || "").trim(),
       email: String(dto.email || "").trim().toLowerCase(),
@@ -157,7 +238,6 @@ export class DealBookingsService {
     // Charge in the currency the customer is browsing in (e.g. USD), not
     // necessarily the deal's base currency.
     const baseAmount = amount;
-    const baseCurrency = (deal.currency || "USD").toUpperCase();
     const payCurrency = String(dto.paymentCurrency || baseCurrency).toUpperCase();
     let chargeAmount = baseAmount;
     let chargeCurrency = baseCurrency;
@@ -202,6 +282,9 @@ export class DealBookingsService {
       travellerDetails: Array.isArray(dto.travellerDetails) ? dto.travellerDetails : [],
       extraBags,
       seats,
+      upsells,
+      couponCode,
+      couponDiscount,
       options: selectedOptions,
       breakdown,
       travelDate: dto.travelDate ? new Date(dto.travelDate) : undefined,
@@ -212,6 +295,14 @@ export class DealBookingsService {
       status: "pending",
       reference,
     });
+
+    if (couponCode) {
+      try {
+        await this.coupons.redeem(couponCode);
+      } catch (error: any) {
+        this.logger.warn(`Could not record coupon redemption ${couponCode}: ${error?.message || error}`);
+      }
+    }
 
     // Start a payment. NGN goes through Paystack; other currencies (USD, EUR,
     // GBP…) go through Stripe Checkout because Paystack only settles NGN for

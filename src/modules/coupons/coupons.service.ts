@@ -2,12 +2,14 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Coupon, CouponDocument } from './schemas/coupon.schema';
+import { CurrencyService } from '../currency/currency.service';
 
 export interface CouponValidation {
   valid: boolean;
   reason?: string;
   code?: string;
   discount?: number;
+  discountCurrency?: string;
   coupon?: {
     code: string;
     type: string;
@@ -24,6 +26,7 @@ export class CouponsService {
 
   constructor(
     @InjectModel(Coupon.name) private readonly couponModel: Model<CouponDocument>,
+    private readonly currency: CurrencyService,
   ) {}
 
   /**
@@ -50,7 +53,7 @@ export class CouponsService {
   }
 
   /** Server-side check used by checkout and the landing-page promo box. */
-  async validate(code: string, amount = 0, product = 'flights'): Promise<CouponValidation> {
+  async validate(code: string, amount = 0, product = 'flights', amountCurrency?: string): Promise<CouponValidation> {
     const normalized = (code || '').trim().toUpperCase();
     if (!normalized) return { valid: false, reason: 'Enter a promo code' };
 
@@ -71,7 +74,18 @@ export class CouponsService {
     if (coupon.appliesTo?.length && !coupon.appliesTo.includes(product)) {
       return { valid: false, reason: `That promo code does not apply to ${product}` };
     }
-    if (coupon.minSpend > 0 && amount < coupon.minSpend) {
+    // Work in the coupon's own currency so fixed-value coupons and minimum
+    // spend checks stay meaningful when the basket is in another currency.
+    const couponCurrency = String(coupon.currency || 'USD').toUpperCase();
+    let checkAmount = amount;
+    if (amount > 0 && amountCurrency && String(amountCurrency).toUpperCase() !== couponCurrency) {
+      try {
+        const conv: any = await this.currency.convert(amount, amountCurrency, couponCurrency);
+        if (conv?.convertedAmount) checkAmount = Number(conv.convertedAmount);
+      } catch {}
+    }
+
+    if (coupon.minSpend > 0 && checkAmount < coupon.minSpend) {
       return {
         valid: false,
         reason: `A minimum spend of ${coupon.currency} ${coupon.minSpend} is required`,
@@ -80,18 +94,19 @@ export class CouponsService {
 
     let discount =
       coupon.type === 'percentage'
-        ? (amount * coupon.value) / 100
+        ? (checkAmount * coupon.value) / 100
         : coupon.value;
     if (coupon.type === 'percentage' && coupon.maxDiscount && discount > coupon.maxDiscount) {
       discount = coupon.maxDiscount;
     }
-    if (coupon.type === 'percentage' && amount > 0) discount = Math.min(discount, amount);
+    if (coupon.type === 'percentage' && checkAmount > 0) discount = Math.min(discount, checkAmount);
     discount = Math.round(discount * 100) / 100;
 
     return {
       valid: true,
       code: coupon.code,
       discount,
+      discountCurrency: couponCurrency,
       coupon: {
         code: coupon.code,
         type: coupon.type,
@@ -101,6 +116,13 @@ export class CouponsService {
         expiresAt: coupon.expiresAt ?? null,
       },
     };
+  }
+
+  /** Record a redemption after a booking has been created with this code. */
+  async redeem(code: string): Promise<void> {
+    const normalized = (code || '').trim().toUpperCase();
+    if (!normalized) return;
+    await this.couponModel.updateOne({ code: normalized }, { $inc: { usedCount: 1 } }).exec();
   }
 
   async create(payload: Partial<Coupon>): Promise<CouponDocument> {

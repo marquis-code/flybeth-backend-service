@@ -55,6 +55,17 @@ export class DealBooking {
   @Prop({ type: [String], default: () => [] })
   seats: string[];
 
+  /** Optional upsell deals (hotel / car) added at checkout. */
+  @Prop({ type: [Object], default: () => [] })
+  upsells: Array<{ dealId: string; name: string; dealType: string; amount: number; currency: string }>;
+
+  /** Promo code applied, and the discount it gave in the base currency. */
+  @Prop()
+  couponCode: string;
+
+  @Prop({ default: 0 })
+  couponDiscount: number;
+
   /** Each child with the age used to pick their discount band. */
   @Prop({
     type: [Object],
