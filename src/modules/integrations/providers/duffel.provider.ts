@@ -129,28 +129,46 @@ export class DuffelProvider implements AirlineAdapter {
         requestBody.data.customer_id = query.customerId;
       }
 
-      const response = await fetch(`${this.baseUrl}/air/offer_requests`, {
-        method: "POST",
-        headers: this.getHeaders(),
-        body: JSON.stringify(requestBody),
-        signal: AbortSignal.timeout(130000), // 130s as per Duffel docs
-      });
+      // Duffel occasionally answers with a transient error or an empty offer set
+      // (rate limiting, brief upstream hiccups). Retry once before giving up so a
+      // blip does not show up as "no flights".
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const response = await fetch(`${this.baseUrl}/air/offer_requests`, {
+          method: "POST",
+          headers: this.getHeaders(),
+          body: JSON.stringify(requestBody),
+          signal: AbortSignal.timeout(130000), // 130s as per Duffel docs
+        });
 
-      if (!response.ok) {
-        const errorBody = await response.text();
-        this.logger.error(
-          `Duffel search failed (${response.status}): ${errorBody}`,
+        if (!response.ok) {
+          const errorBody = await response.text();
+          this.logger.error(
+            `Duffel search failed (${response.status}) on attempt ${attempt}: ${errorBody.slice(0, 300)}`,
+          );
+          if (attempt === 1) {
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            continue;
+          }
+          throw new Error(`Duffel search failed (${response.status})`);
+        }
+
+        const data = await response.json();
+        const mapped = this.mapDuffelOffers(data);
+        if (mapped.length > 0) return mapped;
+
+        this.logger.warn(
+          `Duffel returned 0 offers for ${query.origin} -> ${query.destination} on ${query.departureDate} (attempt ${attempt})`,
         );
-        // Throwing error allows the aggregation service to log it properly, 
-        // though returning [] is safer for overall search availability
-        return [];
+        if (attempt === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        } else {
+          return [];
+        }
       }
-
-      const data = await response.json();
-      return this.mapDuffelOffers(data);
+      return [];
     } catch (error) {
       this.logger.error(`Duffel search error: ${error.message}`, error.stack);
-      return [];
+      throw error;
     }
   }
 
