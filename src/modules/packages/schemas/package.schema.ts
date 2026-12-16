@@ -173,6 +173,28 @@ export class Package {
   @Prop()
   totalPrice: number;
 
+  /* ── Booking configuration ────────────────────────────────── */
+
+  @Prop({
+    type: Object,
+    default: () => ({
+      cabin: "1 personal item + 1 carry-on bag",
+      checked: "2 checked bags up to 23kg",
+      extraBagPrice: 35,
+      maxExtraBags: 3,
+    }),
+  })
+  baggage: { cabin: string; checked: string; extraBagPrice: number; maxExtraBags: number };
+
+  @Prop({ default: "Free cancellation up to 72 hours before travel" })
+  cancellationPolicy: string;
+
+  @Prop({ type: Object, default: () => ({ enabled: false, price: 0 }) })
+  seatSelection: { enabled: boolean; price: number };
+
+  @Prop({ type: Object, default: () => ({ dob: true, gender: false }) })
+  travellerRequirements: { dob: boolean; gender: boolean };
+
   /* ── Media & contact ──────────────────────────────────────── */
 
   @Prop([String])

@@ -35,6 +35,26 @@ export class DealBooking {
   @Prop({ default: 1 })
   adults: number;
 
+  /** Full traveller details captured at checkout (name, DOB, gender…). */
+  @Prop({ type: [Object], default: () => [] })
+  travellerDetails: Array<{
+    firstName: string;
+    middleName?: string;
+    lastName: string;
+    dob?: string;
+    gender?: string;
+    type?: string;
+    age?: number;
+  }>;
+
+  /** Extra checked bags per traveller. */
+  @Prop({ default: 0 })
+  extraBags: number;
+
+  /** Seat labels chosen on the seat map. */
+  @Prop({ type: [String], default: () => [] })
+  seats: string[];
+
   /** Each child with the age used to pick their discount band. */
   @Prop({
     type: [Object],

@@ -54,6 +54,31 @@ export class PackagesService {
 
     // Who fulfils the deal. Anything not explicitly a supplier is ours.
     const SOURCES = ["business", "duffel", "amadeus", "partner"];
+    // Booking configuration defaults (kept clean and numeric).
+    const baggage = data.baggage && typeof data.baggage === "object" ? data.baggage : {};
+    data.baggage = {
+      cabin: String(baggage.cabin ?? "1 personal item + 1 carry-on bag").trim(),
+      checked: String(baggage.checked ?? "2 checked bags up to 23kg").trim(),
+      extraBagPrice: Math.max(0, Number(baggage.extraBagPrice) || 0),
+      maxExtraBags: Math.min(5, Math.max(0, Number(baggage.maxExtraBags) || 0)),
+    };
+
+    const seatSelection = data.seatSelection && typeof data.seatSelection === "object" ? data.seatSelection : {};
+    data.seatSelection = {
+      enabled: seatSelection.enabled === true,
+      price: Math.max(0, Number(seatSelection.price) || 0),
+    };
+
+    const requirements = data.travellerRequirements && typeof data.travellerRequirements === "object" ? data.travellerRequirements : {};
+    data.travellerRequirements = {
+      dob: requirements.dob !== false,
+      gender: requirements.gender === true,
+    };
+
+    if (data.cancellationPolicy === undefined || data.cancellationPolicy === null) {
+      data.cancellationPolicy = "Free cancellation up to 72 hours before travel";
+    }
+
     data.source = SOURCES.includes(String(data.source || "").toLowerCase())
       ? String(data.source).toLowerCase()
       : "business";

@@ -87,6 +87,38 @@ export class DealBookingsService {
       amount = Number(amount.toFixed(2));
     }
 
+    // Baggage & seats (configured per deal).
+    const baggage = (deal.baggage || {}) as any;
+    const maxExtraBags = Math.min(5, Math.max(0, Number(baggage.maxExtraBags) || 0));
+    const extraBags = Math.min(maxExtraBags, Math.max(0, Number(dto.extraBags) || 0));
+    if (extraBags > 0 && Number(baggage.extraBagPrice) > 0) {
+      const bagPrice = Number(baggage.extraBagPrice);
+      const bagAmount = Number((bagPrice * extraBags * allPeople).toFixed(2));
+      breakdown.push({
+        label: `Extra checked bags (${extraBags} x ${allPeople} travellers)`,
+        quantity: extraBags * allPeople,
+        unitPrice: bagPrice,
+        amount: bagAmount,
+      });
+      amount = Number((amount + bagAmount).toFixed(2));
+    }
+
+    const seatConfig = (deal.seatSelection || {}) as any;
+    const seatPrice = Math.max(0, Number(seatConfig.price) || 0);
+    const seats: string[] = Array.isArray(dto.seats)
+      ? dto.seats.map((s: any) => String(s)).filter(Boolean).slice(0, allPeople)
+      : [];
+    if (seatConfig.enabled && seats.length && seatPrice > 0) {
+      const seatAmount = Number((seatPrice * seats.length).toFixed(2));
+      breakdown.push({
+        label: `Seats (${seats.join(", ")})`,
+        quantity: seats.length,
+        unitPrice: seatPrice,
+        amount: seatAmount,
+      });
+      amount = Number((amount + seatAmount).toFixed(2));
+    }
+
     // Extras / protection selected at checkout (admin-configured options).
     const requestedIds: string[] = Array.isArray(dto.options)
       ? dto.options.map((o: any) => String(typeof o === "object" ? o?.id ?? o?._id : o)).filter(Boolean)
@@ -167,6 +199,9 @@ export class DealBookingsService {
       travellers: allPeople,
       adults,
       children,
+      travellerDetails: Array.isArray(dto.travellerDetails) ? dto.travellerDetails : [],
+      extraBags,
+      seats,
       options: selectedOptions,
       breakdown,
       travelDate: dto.travelDate ? new Date(dto.travelDate) : undefined,
