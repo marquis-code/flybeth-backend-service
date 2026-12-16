@@ -169,7 +169,7 @@ export class UploadService {
             url: r.secure_url || r.url,
             size: r.bytes,
             createdAt: new Date(r.created_at),
-            filename: String(r.public_id).split("/").pop(),
+            filename: `${String(r.public_id).split("/").pop()}${r.format ? "." + r.format : ""}`,
             folder: (String(r.public_id).split("/").slice(1, -1).join("/")) || "general",
           });
         }
