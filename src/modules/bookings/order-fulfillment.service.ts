@@ -71,6 +71,8 @@ export class OrderFulfillmentService {
     // --- EXECUTE THIRD-PARTY BOOKINGS POST-PAYMENT VALIDATION ---
     try {
       let supplierReference = '';
+      let supplierPnr = '';
+      let ticketNumbers: string[] = [];
 
       // 1. Handle Flights
       if (booking.flights?.length > 0) {
@@ -80,14 +82,18 @@ export class OrderFulfillmentService {
             flight.passengers.map(p => p.toString())
           );
           
-          const bookingResult = await this.flightsIntegrationService.bookFlight(
+          const bookingResult: any = await this.flightsIntegrationService.bookFlight(
             flight.offerId,
             flight.provider,
             passengers,
             { type: 'balance', amount: booking.pricing.totalAmount, currency: booking.pricing.currency }
           );
-          
-          supplierReference = (bookingResult as any).id || bookingResult.pnr || bookingResult.orderId;
+
+          supplierReference = bookingResult?.orderId || bookingResult?.id || bookingResult?.pnr || supplierReference;
+          supplierPnr = bookingResult?.pnr || '';
+          ticketNumbers = Array.isArray(bookingResult?.ticketNumbers)
+            ? bookingResult.ticketNumbers.filter(Boolean)
+            : [];
         }
       }
 
@@ -234,8 +240,10 @@ export class OrderFulfillmentService {
 
       // Update booking with provider transaction codes
       await this.bookingModel.findByIdAndUpdate(booking._id, {
-        $set: { 
+        $set: {
           remoteOrderId: supplierReference || booking.remoteOrderId,
+          ...(supplierPnr ? { supplierPnr } : {}),
+          ...(ticketNumbers.length ? { ticketNumbers } : {}),
           status: BookingStatus.TICKETED,
         }
       });

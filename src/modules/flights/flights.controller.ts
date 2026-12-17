@@ -9,6 +9,7 @@ import {
   Param,
   Query,
   UseGuards,
+  ForbiddenException,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiBearerAuth } from "@nestjs/swagger";
 import { FlightsService } from "./flights.service";
@@ -165,42 +166,33 @@ export class FlightsController {
   @Public()
   @Post("book")
   @ApiOperation({
-    summary: "Book a flight through a live provider (Instant Booking)",
+    summary: "Disabled — flights are ticketed only after verified payment via /bookings",
   })
-  bookFlight(@Body() bookDto: BookFlightDto) {
-    return this.flightsIntegrationService.bookFlight(
-      bookDto.offerId,
-      bookDto.provider,
-      bookDto.passengers,
-      bookDto.payment,
-      bookDto.offer,
-      bookDto.services,
+  bookFlight(@Body() _bookDto: BookFlightDto) {
+    throw new ForbiddenException(
+      "Direct flight booking is disabled. Use the standard checkout so payment is verified before the ticket is issued.",
     );
   }
 
   @Public()
   @Post("hold")
   @ApiOperation({
-    summary: "Create a hold order (Reserve now, pay later)",
+    summary: "Disabled — reservations can no longer be held without a ticket",
   })
-  holdFlight(@Body() bookDto: BookFlightDto) {
-    return this.flightsIntegrationService.createHoldOrder(
-      bookDto.provider,
-      bookDto.offerId,
-      bookDto.passengers,
+  holdFlight(@Body() _bookDto: BookFlightDto) {
+    throw new ForbiddenException(
+      "Reservation holds are no longer available. Flights must be paid in full at checkout and are ticketed immediately.",
     );
   }
 
   @Public()
   @Post("pay-hold")
   @ApiOperation({
-    summary: "Pay for a previously created hold order",
+    summary: "Disabled — hold payments are no longer accepted",
   })
-  payForHold(@Body() payload: { provider: string; orderId: string; payment: any }) {
-    return this.flightsIntegrationService.payForOrder(
-      payload.provider,
-      payload.orderId,
-      payload.payment,
+  payForHold(@Body() _payload: { provider: string; orderId: string; payment: any }) {
+    throw new ForbiddenException(
+      "Reservation holds are no longer available. Use the standard checkout to pay and get ticketed.",
     );
   }
 
@@ -234,12 +226,11 @@ export class FlightsController {
   @Public()
   @Post("cancel")
   @ApiOperation({
-    summary: "Cancel a flight booking through a live provider",
+    summary: "Disabled — use the authenticated booking cancellation flow",
   })
-  cancelBooking(@Body() cancelDto: CancelFlightBookingDto) {
-    return this.flightsIntegrationService.cancelBooking(
-      cancelDto.orderId,
-      cancelDto.provider,
+  cancelBooking(@Body() _cancelDto: CancelFlightBookingDto) {
+    throw new ForbiddenException(
+      "Direct supplier cancellation is disabled. Cancel through the booking record so the customer and finance are notified.",
     );
   }
 

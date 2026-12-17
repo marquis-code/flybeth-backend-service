@@ -408,6 +408,14 @@ export class Booking {
   @Prop()
   remoteOrderId: string;
 
+  /** Airline/GDS booking reference returned by the supplier (kept separate from our booking reference). */
+  @Prop({ default: "" })
+  supplierPnr: string;
+
+  /** Airline e-ticket numbers returned by the supplier. */
+  @Prop({ type: [String], default: [] })
+  ticketNumbers: string[];
+
   @Prop({ default: false })
   isBatchBooking: boolean;
 

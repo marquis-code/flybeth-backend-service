@@ -10,6 +10,7 @@ import {
   Notification,
   NotificationDocument,
 } from "./schemas/notification.schema";
+import { EmailLog, EmailLogDocument } from "./schemas/email-log.schema";
 import {
   EmailTemplate,
   EmailTemplateDocument,
@@ -56,6 +57,8 @@ export class NotificationsService implements OnModuleInit {
     private notificationModel: Model<NotificationDocument>,
     @InjectModel(EmailTemplate.name)
     private templateModel: Model<EmailTemplateDocument>,
+    @InjectModel(EmailLog.name)
+    private emailLogModel: Model<EmailLogDocument>,
     private configService: ConfigService,
     private resendService: ResendService,
     private systemConfigService: SystemConfigService,
@@ -132,6 +135,7 @@ export class NotificationsService implements OnModuleInit {
     html: string,
     variables?: Record<string, any>,
     attachments?: Array<{ filename: string; content: Buffer }>,
+    meta?: { category?: string; kind?: string; bookingId?: string; pnr?: string },
   ): Promise<void> {
     if (!to || typeof to !== 'string' || !to.includes('@')) {
       this.logger.warn(`Cannot send email: invalid or missing recipient "${to}". Subject: "${subject}"`);
@@ -139,6 +143,12 @@ export class NotificationsService implements OnModuleInit {
     }
 
     const trimmedTo = to.trim();
+    const logMeta = {
+      category: meta?.category || '',
+      kind: meta?.kind || '',
+      bookingId: meta?.bookingId || '',
+      pnr: meta?.pnr || '',
+    };
 
     // 1. Direct delivery via Resend first for instant sub-second delivery
     try {
@@ -148,6 +158,14 @@ export class NotificationsService implements OnModuleInit {
         html,
         variables,
         attachments,
+      });
+      await this.recordEmail({
+        ...logMeta,
+        to: trimmedTo,
+        subject,
+        html,
+        status: 'sent',
+        provider: 'resend',
       });
       this.logger.log(`Email delivered directly via Resend to: ${trimmedTo} (Subject: "${subject}")`);
       return;
@@ -178,11 +196,97 @@ export class NotificationsService implements OnModuleInit {
             removeOnComplete: true,
           },
         );
+        await this.recordEmail({
+          ...logMeta,
+          to: trimmedTo,
+          subject,
+          html,
+          status: 'queued',
+          provider: 'queue',
+        });
         this.logger.log(`Email job queued for retry for: ${trimmedTo}`);
       }
     } catch (queueErr: any) {
+      await this.recordEmail({
+        ...logMeta,
+        to: trimmedTo,
+        subject,
+        html,
+        status: 'failed',
+        provider: 'resend',
+        error: queueErr?.message || 'Queue unavailable',
+      });
       this.logger.error(`Failed to enqueue email for ${trimmedTo}: ${queueErr?.message}`);
     }
+  }
+
+  /** Stores an outbox record; never throws so a logging failure can't break delivery. */
+  private async recordEmail(entry: {
+    to: string;
+    subject: string;
+    html: string;
+    status: string;
+    provider: string;
+    error?: string;
+    category?: string;
+    kind?: string;
+    bookingId?: string;
+    pnr?: string;
+  }) {
+    try {
+      await this.emailLogModel.create({
+        to: entry.to,
+        subject: entry.subject,
+        html: (entry.html || '').slice(0, 300_000),
+        status: entry.status,
+        provider: entry.provider,
+        error: entry.error || '',
+        category: entry.category || '',
+        kind: entry.kind || '',
+        bookingId: entry.bookingId || '',
+        pnr: entry.pnr || '',
+      });
+    } catch (err: any) {
+      this.logger.warn(`Could not record email outbox entry: ${err.message}`);
+    }
+  }
+
+  /** Admin "Booking emails" outbox listing (newest first). */
+  async listEmailLogs(query: any = {}) {
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 25));
+    const filter: any = {};
+    if (query.category) filter.category = String(query.category);
+    else filter.category = 'booking';
+    if (query.pnr) filter.pnr = String(query.pnr).toUpperCase();
+    if (query.status) filter.status = String(query.status);
+    if (query.email) filter.to = { $regex: String(query.email).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+    if (query.search) {
+      const rx = new RegExp(String(query.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ to: rx }, { subject: rx }, { pnr: rx }];
+    }
+    const [data, total] = await Promise.all([
+      this.emailLogModel
+        .find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .select('-html')
+        .lean()
+        .exec(),
+      this.emailLogModel.countDocuments(filter).exec(),
+    ]);
+    return {
+      success: true,
+      data,
+      meta: { total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) },
+    };
+  }
+
+  async getEmailLog(id: string) {
+    const log = await this.emailLogModel.findById(id).lean().exec();
+    if (!log) return { success: false, message: 'Email not found' };
+    return { success: true, data: log };
   }
 
   async sendBookingCancellation(params: {
@@ -202,11 +306,12 @@ export class NotificationsService implements OnModuleInit {
 
     const subject = `Booking ${booking?.pnr || 'Reservation'} has been cancelled`;
 
-    await this.sendEmail(
-      params.email,
-      subject,
-      html,
-    );
+    await this.sendEmail(params.email, subject, html, undefined, undefined, {
+      category: 'booking',
+      kind: 'booking-cancellation',
+      bookingId: String(booking?._id || ''),
+      pnr: booking?.pnr || '',
+    });
 
     // Notify admin
     const adminEmail = this.configService.get('ADMIN_EMAIL') || 'flybethweb@gmail.com';
@@ -220,7 +325,12 @@ export class NotificationsService implements OnModuleInit {
         <p><strong>Refund Amount:</strong> ${booking?.pricing?.currency || 'USD'} ${(refundAmount || 0).toLocaleString()}</p>
       </div>
     `;
-    await this.sendEmail(adminEmail, adminSubject, adminHtml);
+    await this.sendEmail(adminEmail, adminSubject, adminHtml, undefined, undefined, {
+      category: 'booking',
+      kind: 'booking-cancelled-alert',
+      bookingId: String(booking?._id || ''),
+      pnr: booking?.pnr || '',
+    });
   }
 
   async sendBookingConfirmation(params: {
@@ -274,7 +384,88 @@ export class NotificationsService implements OnModuleInit {
       html,
       undefined,
       params.attachments,
+      {
+        category: 'booking',
+        kind: 'booking-confirmation',
+        bookingId: String(booking?._id || booking?.id || ''),
+        pnr: booking?.pnr || '',
+      },
     );
+  }
+
+  /** Admin alert when a ticket is successfully issued. */
+  async sendAdminBookingTicketedAlert(booking: any): Promise<void> {
+    const adminEmail = this.configService.get('ADMIN_EMAIL') || 'flybethweb@gmail.com';
+    const currency = booking?.pricing?.currency || 'USD';
+    const total = Number(booking?.pricing?.totalAmount || 0).toLocaleString();
+    const flight: any = booking?.flights?.[0] || {};
+    const route = [flight?.metadata?.origin, flight?.metadata?.destination].filter(Boolean).join(' → ');
+    const tickets = (booking?.ticketNumbers || []).join(', ') || '—';
+    const html = `
+      <div style="font-family: Arial, sans-serif; padding: 20px;">
+        <h2>✅ Ticket issued: ${booking?.pnr || 'N/A'}</h2>
+        <p><strong>Customer:</strong> ${booking?.contactDetails?.name || 'Guest'} (${booking?.contactDetails?.email || booking?.user?.email || '—'})</p>
+        <p><strong>Booking reference:</strong> ${booking?.pnr || 'N/A'}</p>
+        <p><strong>Airline PNR:</strong> ${booking?.supplierPnr || '—'}</p>
+        <p><strong>Ticket number(s):</strong> ${tickets}</p>
+        <p><strong>Route:</strong> ${route || '—'}${flight?.metadata?.airline ? ` · ${flight.metadata.airline}` : ''}</p>
+        <p><strong>Amount paid:</strong> ${currency} ${total}</p>
+        <hr />
+        <p>The payment has been confirmed and the ticket was issued. A confirmation email was sent to the customer.</p>
+      </div>`;
+    await this.sendEmail(adminEmail, `Ticket issued: ${booking?.pnr || 'N/A'}`, html, undefined, undefined, {
+      category: 'booking',
+      kind: 'booking-ticketed-alert',
+      bookingId: String(booking?._id || ''),
+      pnr: booking?.pnr || '',
+    });
+  }
+
+  /** Admin alert when payment succeeded but supplier ticketing failed. */
+  async sendAdminFulfillmentFailureAlert(booking: any, errorMessage: string): Promise<void> {
+    const adminEmail = this.configService.get('ADMIN_EMAIL') || 'flybethweb@gmail.com';
+    const flight: any = booking?.flights?.[0] || {};
+    const route = [flight?.metadata?.origin, flight?.metadata?.destination].filter(Boolean).join(' → ');
+    const html = `
+      <div style="font-family: Arial, sans-serif; padding: 20px;">
+        <h2>🚨 ACTION REQUIRED — payment received but ticketing failed</h2>
+        <p><strong>Booking reference:</strong> ${booking?.pnr || 'N/A'}</p>
+        <p><strong>Customer:</strong> ${booking?.contactDetails?.name || 'Guest'} (${booking?.contactDetails?.email || '—'})</p>
+        <p><strong>Route:</strong> ${route || '—'}</p>
+        <p><strong>Amount paid:</strong> ${booking?.pricing?.currency || 'USD'} ${Number(booking?.pricing?.totalAmount || 0).toLocaleString()}</p>
+        <p><strong>Error:</strong> ${String(errorMessage || 'Unknown error').slice(0, 800)}</p>
+        <hr />
+        <p>The customer has been charged. Please issue the ticket manually or refund, and contact the customer.</p>
+      </div>`;
+    await this.sendEmail(adminEmail, `ACTION REQUIRED: ticketing failed after payment — ${booking?.pnr || 'N/A'}`, html, undefined, undefined, {
+      category: 'booking',
+      kind: 'booking-fulfillment-failure-alert',
+      bookingId: String(booking?._id || ''),
+      pnr: booking?.pnr || '',
+    });
+  }
+
+  /** Honest customer email when payment succeeded but the ticket is still pending. */
+  async sendPaymentReceivedTicketPending(booking: any): Promise<void> {
+    const email = booking?.contactDetails?.email || booking?.user?.email;
+    if (!email) return;
+    const currency = booking?.pricing?.currency || 'USD';
+    const total = Number(booking?.pricing?.totalAmount || 0).toLocaleString();
+    const html = `
+      <div style="font-family: Arial, sans-serif; padding: 20px; line-height: 1.6;">
+        <h2>Payment received — we're finalising your ticket</h2>
+        <p>Hi ${booking?.contactDetails?.name || 'there'},</p>
+        <p>We have received your payment of <strong>${currency} ${total}</strong> for booking <strong>${booking?.pnr || ''}</strong>.</p>
+        <p>We're finalising your ticket with the airline now. You'll receive your e-ticket by email as soon as it is issued. Our ticketing team has been alerted and is monitoring your booking.</p>
+        <p>If you have any questions, reply to this email or call us on 1-844-FLYBETH.</p>
+        <p>Thank you,<br />Flybeth Ticketing Team</p>
+      </div>`;
+    await this.sendEmail(email, `Payment received — ticket being finalised (${booking?.pnr || ''})`, html, undefined, undefined, {
+      category: 'booking',
+      kind: 'booking-payment-received',
+      bookingId: String(booking?._id || ''),
+      pnr: booking?.pnr || '',
+    });
   }
 
   async sendWelcomeEmail(email: string, firstName: string): Promise<void> {

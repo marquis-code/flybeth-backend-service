@@ -31,6 +31,7 @@ import { CommissionsService } from "../flights/commissions.service";
 import { CampaignsService } from "../campaigns/campaigns.service";
 import { SchedulerService } from "../scheduler/scheduler.service";
 import { UploadService } from "../upload/upload.service";
+import { NotificationsService } from "../notifications/notifications.service";
 
 import { SeedService } from "../seed/seed.service";
 
@@ -47,6 +48,7 @@ export class AdminController {
     private readonly schedulerService: SchedulerService,
     private readonly uploadService: UploadService,
     private readonly seedService: SeedService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   @Post("system-seed")
@@ -104,6 +106,18 @@ export class AdminController {
   @ApiOperation({ summary: "List all bookings" })
   getBookings(@Query() paginationDto: PaginationDto) {
     return this.adminService.getBookings(paginationDto);
+  }
+
+  @Get("email-logs")
+  @ApiOperation({ summary: "Booking email outbox (what was sent for each booking)" })
+  getEmailLogs(@Query() query: any) {
+    return this.notificationsService.listEmailLogs(query);
+  }
+
+  @Get("email-logs/:id")
+  @ApiOperation({ summary: "Preview one logged email" })
+  getEmailLog(@Param("id") id: string) {
+    return this.notificationsService.getEmailLog(id);
   }
 
   @Post("bookings")

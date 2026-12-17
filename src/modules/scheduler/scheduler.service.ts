@@ -25,8 +25,25 @@ export class SchedulerService {
     private flightsService: FlightsService,
   ) {}
 
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async expireStaleBookings() {
+    try {
+      const expired = await this.bookingsService.expireBookings();
+      if (expired > 0) {
+        this.logger.log(`Expired ${expired} unpaid booking(s) after their 30-minute window`);
+      }
+    } catch (error: any) {
+      this.logger.error(`Expiring stale bookings failed: ${error.message}`);
+    }
+  }
+
   @Cron(CronExpression.EVERY_10_MINUTES)
   async sendAbandonedReminders() {
+    // Disabled: an unpaid booking is now just an unpaid checkout (no supplier
+    // hold, no ticket). We must not email a booking reference or payment
+    // prompt before payment is confirmed — the customer receives their
+    // reference only once payment is made.
+    return;
     try {
       const bookings = await this.bookingsService.findAbandonedBookings();
 

@@ -42,7 +42,16 @@ export class BookingsController {
     @CurrentUser("_id") userId: string,
     @Body() createBookingDto: CreateBookingDto,
   ) {
-    return this.bookingsService.create(userId, createBookingDto);
+    const booking: any = await this.bookingsService.create(userId, createBookingDto);
+    // Never hand out a booking reference before payment. Paid bookings keep
+    // their reference; unpaid carts only receive their order id used to start
+    // and verify the payment.
+    const paid =
+      booking?.payment?.status === "success" ||
+      ["ticketed", "confirmed"].includes(booking?.status);
+    if (paid) return booking;
+    const { pnr, ...rest } = booking;
+    return { ...rest, pnr: null, referencePending: true };
   }
 
   @Public()
@@ -103,6 +112,13 @@ export class BookingsController {
   }
 
   @Public()
+  @Get("order/:id")
+  @ApiOperation({ summary: "Get booking status by order id (paid bookings only expose details)" })
+  findByOrder(@Param("id") id: string) {
+    return this.bookingsService.findByOrderForConfirmation(id);
+  }
+
+  @Public()
   @Get("reference/:pnr")
   @ApiOperation({ summary: "Get booking by PNR reference" })
   findByPNR(@Param("pnr") pnr: string) {
@@ -159,7 +175,8 @@ export class BookingsController {
   }
 
   @Post(":id/pay")
-  @ApiOperation({ summary: "Pay for a held order" })
+  @Roles(Role.SUPER_ADMIN, Role.STAFF, Role.TENANT_ADMIN)
+  @ApiOperation({ summary: "Record an offline payment and issue the ticket" })
   payForHeldOrder(
     @Param("id", MongoIdValidationPipe) id: string,
     @Body() paymentDto: any,
@@ -168,21 +185,22 @@ export class BookingsController {
   }
 
   @Patch(":id/confirm")
-  @Roles(Role.SUPER_ADMIN, Role.TENANT_ADMIN, Role.STAFF, Role.AGENT)
+  @Roles(Role.SUPER_ADMIN, Role.STAFF)
   @ApiOperation({ summary: "Confirm booking payment and dispatch ticket to customer" })
   confirmBooking(@Param("id", MongoIdValidationPipe) id: string) {
     return this.bookingsService.confirmBooking(id);
   }
 
-  @Public()
   @Get(":id")
-  @ApiOperation({ summary: "Get booking by ID" })
+  @Roles(Role.SUPER_ADMIN, Role.STAFF, Role.TENANT_ADMIN, Role.AGENT)
+  @ApiOperation({ summary: "Get booking by ID (staff/agent only)" })
   findOne(@Param("id", MongoIdValidationPipe) id: string) {
     return this.bookingsService.findById(id);
   }
 
   @Patch(":id/cancel")
-  @ApiOperation({ summary: "Cancel a booking" })
+  @Roles(Role.SUPER_ADMIN, Role.STAFF, Role.TENANT_ADMIN)
+  @ApiOperation({ summary: "Cancel a booking (staff only)" })
   cancel(
     @Param("id", MongoIdValidationPipe) id: string,
     @CurrentUser("_id") userId: string,

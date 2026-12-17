@@ -25,6 +25,7 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { ConfigService } from "@nestjs/config";
 import { isNigerianOrigin } from "../integrations/constants/nigeria-origins.constant";
 import { InvoiceService } from "./invoice.service";
+import { OrderFulfillmentService } from "./order-fulfillment.service";
 import { WalletService } from "../finance/wallet.service";
 import { FlightsIntegrationService } from "../integrations/flights-integration.service";
 import { PassengersService } from "../passengers/passengers.service";
@@ -56,6 +57,7 @@ export class BookingsService {
     private walletService: WalletService,
     private integrationService: FlightsIntegrationService,
     private passengersService: PassengersService,
+    private orderFulfillmentService: OrderFulfillmentService,
   ) {}
 
   async create(
@@ -69,6 +71,18 @@ export class BookingsService {
       if (!userState || !config.whitelistedStates.includes(userState)) {
         throw new BadRequestException(`Bookings are currently restricted. We only accept bookings from: ${config.whitelistedStates.join(', ')}`);
       }
+    }
+
+    // Money-safety guards: no bare holds and no direct supplier billing. A
+    // booking only exists as an unpaid cart until a real gateway confirms
+    // payment, and only paid bookings are ever ticketed at the supplier.
+    if ((createBookingDto as any).paymentModel === "on_hold") {
+      throw new BadRequestException(
+        "Bookings must be paid at checkout — reservation holds are no longer available.",
+      );
+    }
+    if (String((createBookingDto as any).paymentProvider || "").toLowerCase() === "duffel") {
+      throw new BadRequestException("Direct supplier billing is not a valid payment method.");
     }
 
     // Generate unique PNR
@@ -619,107 +633,15 @@ export class BookingsService {
           this.sendBookingConfirmationEmail(walletPopulated).catch(err => {
             this.logger.error(`Failed to send confirmation email for ${saved.pnr}: ${err.message}`);
           });
+          this.notificationsService.sendAdminBookingTicketedAlert(walletPopulated).catch(err => {
+            this.logger.error(`Failed to send ticketed alert for ${saved.pnr}: ${err.message}`);
+          });
         } catch (err) {
           this.logger.error(`Wallet payment failed for booking ${saved.pnr}: ${err.message}`);
           // Status remains pending
         }
      } 
-     // 5.1 Handle Payment immediately if Duffel
-     else if (createBookingDto.paymentProvider === 'duffel' && createBookingDto.paymentModel === 'pay_now') {
-        try {
-          if (saved.flights?.length) {
-            const flight = saved.flights[0];
-            if (flight.offerId && flight.provider) {
-              const currentFlight = saved.flights?.[0];
-              const passengers = await this.passengersService.findByIds(currentFlight?.passengers?.map(p => p.toString()) || []);
-              
-              // We use Duffel Balance (Prepaid Funds) as the payment method for instant orders
-              // as recommended in the Duffel documentation for seamless API booking without 3DS interruptions.
-              await this.integrationService.bookFlight(
-                flight.offerId,
-                flight.provider,
-                passengers,
-                { type: 'balance', amount: saved.pricing.baseFare + saved.pricing.taxes, currency: saved.pricing.currency }
-              );
-
-              // Update status to confirmed ticket
-              await this.bookingModel.findByIdAndUpdate(saved._id, {
-                status: BookingStatus.TICKETED,
-                "payment.status": PaymentStatus.SUCCESS,
-                "payment.provider": "duffel",
-                "payment.paidAt": new Date(),
-              });
-              
-              this.notificationsService.emitBookingSuccess(saved.toObject());
-              this.logger.log(`Duffel booking paid and ticketed for ${saved.pnr}`);
-
-              // Send confirmation email after successful Duffel payment
-              const duffelPopulated = await this.findById(saved._id.toString());
-              this.sendBookingConfirmationEmail(duffelPopulated).catch(err => {
-                this.logger.error(`Failed to send confirmation email for ${saved.pnr}: ${err.message}`);
-              });
-            }
-          }
-        } catch (err) {
-          this.notificationsService.emitBookingFailed(saved.toObject());
-          this.logger.error(`Duffel payment/booking failed for ${saved.pnr}: ${err.message}`);
-          throw new BadRequestException(`Flight booking failed: ${err.message}`);
-        }
-     }
-     // 5.1 Handle Hold Order Logic
-     else if (createBookingDto.paymentModel === 'on_hold') {
-       try {
-         if (saved.flights?.length) {
-           const flight = saved.flights[0];
-           if (flight.offerId && flight.provider) {
-              const currentFlight = booking.flights?.[0];
-              const passengers = await this.passengersService.findByIds(currentFlight?.passengers?.map(p => p.toString()) || []);
-              const holdResult = await this.integrationService.createHoldOrder(
-                flight.provider,
-                flight.offerId,
-                passengers
-              );
-              
-              // Update local booking with remote reference and expiry
-              await this.bookingModel.findByIdAndUpdate(saved._id, {
-                pnr: holdResult.pnr.toUpperCase(),
-                remoteOrderId: holdResult.orderId,
-                expiresAt: holdResult.expiresAt ? new Date(holdResult.expiresAt) : new Date(Date.now() + 24 * 60 * 60 * 1000), // Default 24h if provider doesn't specify
-                status: BookingStatus.PENDING,
-              });
-              this.logger.log(`Flight held successfully: ${holdResult.pnr} for booking ${saved.pnr}`);
-           }
-         }
-       } catch (err) {
-         this.logger.error(`Failed to create hold order for booking ${saved.pnr}: ${err.message}`);
-         // We keep the local booking as is, it's just not synced with external provider yet
-       }
-     }
-
     const populated = await this.findById(saved._id.toString());
-
-    // Send customer booking confirmation / payment instructions email if booking is held, pending, or manual payment
-    const needsCustomerHoldEmail =
-      saved.paymentModel === 'on_hold' ||
-      (saved as any).paymentMethod === 'manual' ||
-      (saved as any).paymentMethod === 'transfer' ||
-      saved.payment?.provider === 'manual' ||
-      saved.status === BookingStatus.PENDING;
-
-    if (needsCustomerHoldEmail) {
-      const custEmail =
-        populated.contactDetails?.email ||
-        (typeof populated.user === 'object' ? (populated.user as any)?.email : null);
-
-      if (custEmail) {
-        this.notificationsService.sendBookingConfirmation({
-          email: custEmail,
-          booking: populated,
-        }).catch(err => {
-          this.logger.error(`Failed to send booking hold/instructions email for ${populated.pnr}: ${err.message}`);
-        });
-      }
-    }
 
     // Send admin notification
     this.sendAdminBookingAlert(populated).catch(err => {
@@ -734,6 +656,54 @@ export class BookingsService {
     this.logger.log(`Booking created: ${saved.pnr} for ${userId ? `user ${userId}` : 'guest'}`);
 
     return this.findById(saved._id.toString());
+  }
+
+  /**
+   * Confirmation-page lookup. Unpaid bookings only expose their status — no
+   * reference, contact details or itinerary — so a reference is only ever
+   * revealed once payment has been made. Paid/ticketed bookings return fully.
+   */
+  async findByOrderForConfirmation(id: string): Promise<any> {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new NotFoundException("Booking not found");
+    }
+    const booking: any = await this.findById(id);
+    const paid =
+      booking?.payment?.status === PaymentStatus.SUCCESS ||
+      [BookingStatus.TICKETED, BookingStatus.CONFIRMED].includes(booking?.status);
+    if (!paid) {
+      return {
+        _id: booking._id,
+        status: booking.status,
+        paymentStatus: booking.payment?.status || "pending",
+        paymentModel: booking.paymentModel,
+        expiresAt: booking.expiresAt,
+        referencePending: true,
+      };
+    }
+    return booking;
+  }
+
+  /**
+   * Marks a booking as paid after gateway confirmation without pretending it
+   * was ticketed. Used when the supplier call fails post-payment — the ops
+   * team is alerted and the booking stays in "ticketing" state for follow-up.
+   */
+  async markPaymentReceived(bookingId: string): Promise<BookingDocument> {
+    const booking = await this.bookingModel
+      .findByIdAndUpdate(
+        bookingId,
+        {
+          $set: {
+            "payment.status": PaymentStatus.SUCCESS,
+            "payment.paidAt": new Date(),
+          },
+        },
+        { new: true },
+      )
+      .exec();
+    if (!booking) throw new NotFoundException("Booking not found");
+    return booking;
   }
 
   async findById(id: string): Promise<BookingDocument> {
@@ -839,11 +809,21 @@ export class BookingsService {
     paginationDto: PaginationDto,
     queryDto?: BookingQueryDto,
   ): Promise<PaginatedResult<BookingDocument>> {
-    const query: any = { 
+    const query: any = {
       $or: [
         { user: new Types.ObjectId(user._id) },
         { "contactDetails.email": user.email }
-      ]
+      ],
+      // A customer never sees an unpaid checkout: it isn't a booking and has
+      // no reference until payment and ticketing succeed.
+      $and: [
+        {
+          $or: [
+            { status: { $nin: ["pending", "expired", "failed"] } },
+            { "payment.status": PaymentStatus.SUCCESS },
+          ],
+        },
+      ],
     };
     if (queryDto?.status) query.status = queryDto.status;
     if (queryDto?.startDate || queryDto?.endDate) {
@@ -899,36 +879,40 @@ export class BookingsService {
       throw new BadRequestException('Only pending/held bookings can be paid for');
     }
 
-    // Check if this is a manual bank transfer / admin approval or if supplier payment is needed
-    const isManualTransfer = 
-      booking.payment?.provider === 'manual' || 
-      (booking as any).paymentMethod === 'manual' ||
-      paymentDto?.type === 'manual' ||
-      !booking.remoteOrderId;
+    // Unpaid checkouts have no supplier order yet. When staff record an offline
+    // payment we must actually fulfill with the supplier first, then email the
+    // reference/ticket. Only a successful supplier call can send an e-ticket.
+    if (!booking.remoteOrderId) {
+      await this.bookingModel.findByIdAndUpdate(bookingId, {
+        $set: { "payment.provider": paymentDto?.provider || paymentDto?.type || "manual" },
+      });
 
-    if (isManualTransfer) {
-      const updated = await this.bookingModel.findByIdAndUpdate(bookingId, {
-        status: BookingStatus.CONFIRMED,
-        "payment.status": PaymentStatus.SUCCESS,
-        "payment.provider": "manual",
-        "payment.paidAt": new Date(),
-      }, { new: true })
-      .populate("user", "firstName lastName email phone")
-      .populate("tenant", "name slug")
-      .exec();
-
-      // Dispatch confirmed booking email with official e-tickets & receipt to customer
       try {
-        const fullBooking = await this.findById(bookingId);
-        await this.sendBookingConfirmationEmail(fullBooking);
+        await this.orderFulfillmentService.finalizeTravelBooking(bookingId);
       } catch (err: any) {
-        this.logger.error(`Failed to dispatch confirmation email after manual payment approval for ${booking.pnr}: ${err.message}`);
+        try {
+          const failed = await this.findById(bookingId);
+          await this.notificationsService.sendAdminFulfillmentFailureAlert(failed, err.message);
+          await this.notificationsService.sendPaymentReceivedTicketPending(failed);
+        } catch (alertErr: any) {
+          this.logger.error(`Could not send fulfillment-failure alerts for ${booking.pnr}: ${alertErr.message}`);
+        }
+        throw new BadRequestException(
+          `Payment recorded, but the supplier could not issue the ticket: ${err.message}. The booking has been flagged for follow-up.`,
+        );
       }
 
-      this.logger.log(`Manual booking payment approved and confirmed: ${booking.pnr}`);
-      return updated as BookingDocument;
+      const ticketed = await this.findById(bookingId);
+      try {
+        await this.sendBookingConfirmationEmail(ticketed);
+        await this.notificationsService.sendAdminBookingTicketedAlert(ticketed);
+      } catch (err: any) {
+        this.logger.error(`Failed to dispatch emails after manual ticketing for ${booking.pnr}: ${err.message}`);
+      }
+      this.logger.log(`Booking marked paid and ticketed with supplier: ${booking.pnr}`);
+      return ticketed;
     }
-    
+
     try {
       // Typically the flight provider is the one we hold through (e.g. Duffel)
       const provider = booking.flights?.[0]?.provider || 'duffel';
@@ -1394,7 +1378,7 @@ export class BookingsService {
     const agentEmail = booking.user ? (booking.user as any).email : booking.contactDetails.email;
     const agentName = booking.user ? (booking.user as any).firstName : (booking.contactDetails.name || 'Guest');
 
-    const adminSubject = `New Booking Order: ${booking.pnr}`;
+    const adminSubject = `New booking started (awaiting payment): ${booking.pnr}`;
     const adminHtml = `
         <div style="font-family: Arial, sans-serif; padding: 20px;">
             <h2>New Booking Order</h2>
@@ -1404,10 +1388,15 @@ export class BookingsService {
             <p><strong>Payment Status:</strong> Pending</p>
             <p><strong>Payment Model:</strong> ${booking.paymentModel}</p>
             <hr />
-            <p>The customer has not yet paid. Confirmation email will be sent after payment is completed.</p>
+            <p>This booking is an unpaid checkout. No airline ticket has been issued. The booking reference is not shown to the customer until payment succeeds; any unpaid checkout expires automatically.</p>
         </div>
     `;
-    await this.notificationsService.sendEmail(adminEmail, adminSubject, adminHtml);
+    await this.notificationsService.sendEmail(adminEmail, adminSubject, adminHtml, undefined, undefined, {
+      category: 'booking',
+      kind: 'booking-created-alert',
+      bookingId: String((booking as any)._id || ''),
+      pnr: booking.pnr,
+    });
   }
 
   private async sendAgentBookingNotifications(booking: BookingDocument) {

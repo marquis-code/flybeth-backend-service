@@ -30,6 +30,7 @@ import { BnplFactory } from "./bnpl/bnpl.factory";
 import { OrderFulfillmentService } from "../bookings/order-fulfillment.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { ResendService } from "../notifications/resend.service";
+import { NotificationsService } from "../notifications/notifications.service";
 
 @Injectable()
 export class PaymentsService {
@@ -49,6 +50,7 @@ export class PaymentsService {
     private orderFulfillmentService: OrderFulfillmentService,
     private systemConfigService: SystemConfigService,
     private resendService: ResendService,
+    private notificationsService: NotificationsService,
   ) {}
 
   /**
@@ -609,24 +611,43 @@ export class PaymentsService {
       },
     );
 
-    // Confirm and fulfill the booking using the new Fulfillment Service
+    // Confirm and fulfill the booking. A paid booking must never be presented
+    // as ticketed when the supplier call failed — in that case we keep the
+    // payment, flag the booking for manual ticketing and tell the customer
+    // honestly (and alert ops) instead of sending an e-ticket email.
+    let fulfilled = false;
     try {
       await this.orderFulfillmentService.finalizeTravelBooking(bookingId);
+      fulfilled = true;
     } catch (error) {
       this.logger.error(`Fulfillment error for booking ${bookingId}: ${error.message}`);
-      // Fallback to basic confirmation if fulfillment service fails but payment is good
-      await this.bookingsService.confirmBooking(bookingId);
+      try {
+        await this.bookingsService.markPaymentReceived(bookingId);
+      } catch (markError: any) {
+        this.logger.error(`Could not record payment for booking ${bookingId}: ${markError.message}`);
+      }
+      try {
+        const stuckBooking = await this.bookingsService.findById(bookingId);
+        await this.notificationsService.sendAdminFulfillmentFailureAlert(stuckBooking, error.message);
+        await this.notificationsService.sendPaymentReceivedTicketPending(stuckBooking);
+      } catch (notifyError: any) {
+        this.logger.error(`Could not send fulfillment-failure alerts for ${bookingId}: ${notifyError.message}`);
+      }
     }
 
-    // Send booking confirmation email with invoice AFTER payment is confirmed
-    try {
-      const confirmedBooking = await this.bookingsService.findById(bookingId);
-      await this.bookingsService.sendBookingConfirmationEmail(confirmedBooking);
-    } catch (emailError) {
-      this.logger.error(`Failed to send confirmation email for booking ${bookingId}: ${emailError.message}`);
+    if (fulfilled) {
+      // Send e-ticket/confirmation email with invoice AFTER ticketing, and tell
+      // ops so every issued ticket is visible even outside the admin panel.
+      try {
+        const confirmedBooking = await this.bookingsService.findById(bookingId);
+        await this.bookingsService.sendBookingConfirmationEmail(confirmedBooking);
+        await this.notificationsService.sendAdminBookingTicketedAlert(confirmedBooking);
+      } catch (emailError: any) {
+        this.logger.error(`Failed to send confirmation email for booking ${bookingId}: ${emailError.message}`);
+      }
     }
-    
-    this.logger.log(`Payment successful and fulfillment triggered for booking: ${bookingId}`);
+
+    this.logger.log(`Payment successful for booking ${bookingId}; fulfilled=${fulfilled}`);
   }
 
   private async processFailedPayment(
