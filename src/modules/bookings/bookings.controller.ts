@@ -9,6 +9,7 @@ import {
   Query,
   UseGuards,
   Res,
+  BadRequestException,
 } from "@nestjs/common";
 import { Response } from "express";
 import { ApiTags, ApiOperation, ApiBearerAuth } from "@nestjs/swagger";
@@ -187,8 +188,10 @@ export class BookingsController {
   @Patch(":id/confirm")
   @Roles(Role.SUPER_ADMIN, Role.STAFF)
   @ApiOperation({ summary: "Confirm booking payment and dispatch ticket to customer" })
-  confirmBooking(@Param("id", MongoIdValidationPipe) id: string) {
-    return this.bookingsService.confirmBooking(id);
+  confirmBooking(@Param("id", MongoIdValidationPipe) _id: string) {
+    throw new BadRequestException(
+      "Manual confirmation without fulfillment is disabled. Use 'Record payment' (POST /bookings/:id/pay) so the supplier ticket is issued before the customer receives a confirmation.",
+    );
   }
 
   @Get(":id")
